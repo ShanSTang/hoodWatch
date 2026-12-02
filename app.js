@@ -1,13 +1,13 @@
 /* =========================================================
-   HoodWatch — app.js
-   Browser-only laboratory hood ACH analytics
-   ========================================================= */
+HoodWatch — app.js
+Browser-only laboratory hood ACH analytics
+========================================================= */
 
 "use strict";
 
 /* ---------------------------------------------------------
-   State
-   --------------------------------------------------------- */
+State
+--------------------------------------------------------- */
 
 let allRecords = [];
 let filteredRecords = [];
@@ -19,8 +19,8 @@ let sortDirection = "asc";
 
 
 /* ---------------------------------------------------------
-   DOM
-   --------------------------------------------------------- */
+DOM
+--------------------------------------------------------- */
 
 const fileInput = document.getElementById("fileInput");
 const dropZone = document.getElementById("dropZone");
@@ -58,13 +58,36 @@ const heatmapMetric = document.getElementById("heatmapMetric");
 const heatmapTitle = document.getElementById("heatmapTitle");
 
 const greenBoxRanges = {
-    ach: { min: 200, max: 400 },
-    faceVelocity: { min: 80, max: 120 }
+  ach: { min: 200, max: 400 },
+  faceVelocity: { min: 80, max: 120 },
+  roomPressure: { min: null, max: null },
+  crossDraft: { min: 0, max: 50 },
+  monitorVariance: { min: 0, max: 0.10 }
 };
 
+const metricLabels = {ach: "ACH", faceVelocity: "Face velocity", cov: "VAV Stability", roomPressure: "Room Pressure Differential", crossDraft: "Cross Draft Max", monitorVariance: "Monitor Variance (%)"};
+const metricUnits = {ach: "ACH", faceVelocity: "fpm", cov: "%", roomPressure: "", crossDraft: "fpm", monitorVariance: "%"};
+function metricLimits(metric, record) {
+  const range = greenBoxRanges[metric];
+  if (!range) return null;
+  if (metric === "crossDraft") return Number.isFinite(record?.faceVelocity) && record.faceVelocity > 0 ? {min: null, max: record.faceVelocity * range.max / 100} : null;
+  return range.min === null && range.max === null ? null : range;
+}
+function metricStatus(metric, record) {
+  const range = metricLimits(metric, record), value = record[metric];
+  if (!range || !Number.isFinite(value)) return "unknown";
+  if (range.min !== null && value < range.min) return "below";
+  if (range.max !== null && (metric === "crossDraft" ? value >= range.max : value > range.max)) return "above";
+  return "within";
+}
+function optionalNumber(value) {
+  const text = String(value ?? "").trim().replace(/,/g, "").replace(/−/g, "-");
+  return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%?$/.test(text) ? Number(text.replace(/%$/, "")) : NaN;
+}
+
 /* ---------------------------------------------------------
-   Required columns
-   --------------------------------------------------------- */
+Required columns
+--------------------------------------------------------- */
 
 const REQUIRED_COLUMNS = [
   "Building",
@@ -77,14 +100,14 @@ const REQUIRED_COLUMNS = [
 
 
 /* ---------------------------------------------------------
-   Utility functions
-   --------------------------------------------------------- */
+Utility functions
+--------------------------------------------------------- */
 
 function normalizeValue(value, fallback = "") {
   if (value === null || value === undefined || value === "") {
     return fallback;
   }
-
+  
   return String(value).trim();
 }
 
@@ -93,17 +116,17 @@ function parseACH(value) {
   if (value === null || value === undefined || value === "") {
     return NaN;
   }
-
+  
   if (typeof value === "number") {
     return Number.isFinite(value) ? value : NaN;
   }
-
+  
   const cleaned = String(value)
-    .replace(/,/g, "")
-    .replace(/[^\d.+\-eE]/g, "");
-
+  .replace(/,/g, "")
+  .replace(/[^\d.+\-eE]/g, "");
+  
   const number = Number(cleaned);
-
+  
   return Number.isFinite(number) ? number : NaN;
 }
 
@@ -111,24 +134,24 @@ function parsePercentage(value) {
   if (value === null || value === undefined || value === "") {
     return NaN;
   }
-
+  
   if (typeof value === "number") {
     return Number.isFinite(value) ? value * 100 : NaN;
   }
-
+  
   const cleaned = String(value)
-    .replace(/,/g, "")
-    .replace(/[^\d.+\-eE]/g, "");
-
+  .replace(/,/g, "")
+  .replace(/[^\d.+\-eE]/g, "");
+  
   const number = Number(cleaned);
-
+  
   return Number.isFinite(number) ? number * 100 : NaN;
 }
 
 /*
- * Convert dates to a consistent YYYY-MM-DD representation
- * for filtering and sorting.
- */
+* Convert dates to a consistent YYYY-MM-DD representation
+* for filtering and sorting.
+*/
 function parseDate(value) {
   if (value instanceof Date && !isNaN(value)) {
     return new Date(
@@ -137,11 +160,11 @@ function parseDate(value) {
       value.getDate()
     );
   }
-
+  
   if (typeof value === "number") {
     // Excel serial date
     const parsed = XLSX.SSF.parse_date_code(value);
-
+    
     if (parsed) {
       return new Date(
         parsed.y,
@@ -150,16 +173,16 @@ function parseDate(value) {
       );
     }
   }
-
+  
   const text = normalizeValue(value);
-
+  
   if (!text) {
     return null;
   }
-
+  
   // ISO-ish date
   const iso = new Date(text);
-
+  
   if (!isNaN(iso.getTime())) {
     return new Date(
       iso.getFullYear(),
@@ -167,7 +190,7 @@ function parseDate(value) {
       iso.getDate()
     );
   }
-
+  
   return null;
 }
 
@@ -176,11 +199,11 @@ function dateKey(date) {
   if (!date || isNaN(date.getTime())) {
     return "";
   }
-
+  
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
-
+  
   return `${year}-${month}-${day}`;
 }
 
@@ -189,7 +212,7 @@ function formatDate(date) {
   if (!date || isNaN(date.getTime())) {
     return "—";
   }
-
+  
   return date.toLocaleDateString(undefined, {
     year: "numeric",
     month: "short",
@@ -202,7 +225,7 @@ function formatNumber(value, decimals = 1) {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return "—";
   }
-
+  
   return Number(value).toLocaleString(undefined, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
@@ -214,28 +237,28 @@ function formatPercent(value) {
   if (!Number.isFinite(value)) {
     return "—";
   }
-
+  
   return `${formatNumber(value, 1)}%`;
 }
 
 
 function escapeHTML(value) {
   return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+  .replace(/&/g, "&amp;")
+  .replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;")
+  .replace(/'/g, "&#039;");
 }
 
 
 /* ---------------------------------------------------------
-   File handling
-   --------------------------------------------------------- */
+File handling
+--------------------------------------------------------- */
 
 fileInput.addEventListener("change", event => {
   const file = event.target.files[0];
-
+  
   if (file) {
     processFile(file);
   }
@@ -256,9 +279,9 @@ dropZone.addEventListener("dragleave", () => {
 dropZone.addEventListener("drop", event => {
   event.preventDefault();
   dropZone.classList.remove("dragging");
-
+  
   const file = event.dataTransfer.files[0];
-
+  
   if (file) {
     processFile(file);
   }
@@ -267,56 +290,56 @@ dropZone.addEventListener("drop", event => {
 
 async function processFile(file) {
   clearError();
-
+  
   try {
     const arrayBuffer = await file.arrayBuffer();
-
+    
     const workbook = XLSX.read(arrayBuffer, {
       type: "array",
       cellDates: true
     });
-
+    
     if (!workbook.SheetNames.length) {
       throw new Error("The workbook contains no worksheets.");
     }
-
+    
     const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-
+    
     const rows = XLSX.utils.sheet_to_json(worksheet, {
       defval: null,
       raw: true
     });
-
+    
     if (!rows.length) {
       throw new Error("The selected file contains no data rows.");
     }
-
+    
     validateColumns(rows);
-
+    
     const parsed = parseRows(rows);
-
+    
     if (!parsed.length) {
       throw new Error(
         "No valid inspection records were found. Check the Date and ACH columns."
       );
     }
-
+    
     allRecords = parsed;
-
+    
     initializeFilters();
     setGreenBoxDefaults()
     applyFilters();
-
+    
     fileStatus.textContent = file.name;
     recordInfo.textContent =
-      `${allRecords.length.toLocaleString()} inspection records loaded`;
-
+    `${allRecords.length.toLocaleString()} inspection records loaded`;
+    
     clearBtn.disabled = false;
     exportBtn.disabled = false;
     resetFiltersBtn.disabled = false;
-
+    
     enableControls(true);
-
+    
   } catch (error) {
     console.error(error);
     showError(error.message || "Unable to read the file.");
@@ -325,16 +348,16 @@ async function processFile(file) {
 
 
 /* ---------------------------------------------------------
-   Validation / parsing
-   --------------------------------------------------------- */
+Validation / parsing
+--------------------------------------------------------- */
 
 function validateColumns(rows) {
   const columns = Object.keys(rows[0]);
-
+  
   const missing = REQUIRED_COLUMNS.filter(
     column => !columns.includes(column)
   );
-
+  
   if (missing.length) {
     throw new Error(
       `Missing required column${missing.length > 1 ? "s" : ""}: ` +
@@ -346,73 +369,75 @@ function validateColumns(rows) {
 
 function parseRows(rows) {
   const parsed = [];
-
+  
   // Find optional spreadsheet columns even if their
   // capitalization, spacing, or underscores differ.
   function getOptionalColumn(row, names) {
     const normalize = value =>
       String(value).toLowerCase().replace(/[^a-z0-9]/g, "");
-
+    
     for (const name of names) {
       const key = Object.keys(row).find(
         column => normalize(column) === normalize(name)
       );
-
+      
       if (key !== undefined) {
         return normalizeValue(row[key]);
       }
     }
-
+    
     return "";
   }
-
+  
   rows.forEach((row, index) => {
     const building = normalizeValue(
       row["Building"],
       "Unknown Building"
     );
-
+    
     const lab = normalizeValue(
       row["Lab"],
       "Unknown Lab"
     );
-
+    
     const hood = normalizeValue(
       row["Hood"],
       "Unknown Hood"
     );
-
+    
     const date = parseDate(row["Date"]);
     const ach = parseACH(row["Min ACH"]);
     const cov = parsePercentage(row["Average_Zone_COV"]);
     const faceVelocity = parseACH(row["FaceV Avg"]);
     const testRating = getOptionalColumn(row, ["Test Rating", "Test_Rating", "TestRating"]);
-
+    
+    const roomPressure = optionalNumber(getOptionalColumn(row, ["Room Pressure Differential"]));
+    const crossDraft = optionalNumber(getOptionalColumn(row, ["Cross Draft Max"]));
+    const monitorVariance = optionalNumber(getOptionalColumn(row, ["Monitor Variance"]));
     // Read metadata from the original inspection sheet.
     const exhaustType = getOptionalColumn(row, [
       "Exhaust Type",
       "Exhaust_Type",
       "ExhaustType"
     ]);
-
+    
     const totalArea = getOptionalColumn(row, [
       "Total Area",
       "Total_Area",
       "TotalArea"
     ]);
-
+    
     // Keep the same record-validation rules.
     if (
       !date ||
-      (!Number.isFinite(ach) &&
-       !Number.isFinite(faceVelocity))
+      ![ach, faceVelocity, cov, roomPressure, crossDraft, monitorVariance].some(Number.isFinite)
     ) {
       return;
     }
-
+    
     // Unique hood identifier.
     const hoodKey = `${building} | ${lab} | ${hood}`;
-
+    
     parsed.push({
       rowNumber: index + 2,
       building,
@@ -420,48 +445,49 @@ function parseRows(rows) {
       hood,
       date,
       dateString: dateKey(date),
-
+      
       ach: Number.isFinite(ach) ? ach : null,
       faceVelocity: Number.isFinite(faceVelocity)
-        ? faceVelocity
-        : null,
+      ? faceVelocity
+      : null,
       cov: Number.isFinite(cov) ? cov : null,
-
+      
+      roomPressure, crossDraft, monitorVariance, testRating,
       exhaustType,
       totalArea,
       hoodKey
     });
   });
-
+  
   return parsed;
 }
 
 
 /* ---------------------------------------------------------
-   Filtering
-   --------------------------------------------------------- */
+Filtering
+--------------------------------------------------------- */
 
 function initializeFilters() {
   const buildings = unique(
     allRecords.map(record => record.building)
   ).sort(naturalSort);
-
+  
   buildingFilter.innerHTML =
-    `<option value="">All buildings</option>` +
-    buildings
-      .map(
-        building =>
-          `<option value="${escapeHTML(building)}">
+  `<option value="">All buildings</option>` +
+  buildings
+  .map(
+    building =>
+      `<option value="${escapeHTML(building)}">
              ${escapeHTML(building)}
            </option>`
-      )
-      .join("");
-
+  )
+  .join("");
+  
   labFilter.innerHTML =
-    `<option value="">All labs</option>`;
-
+  `<option value="">All labs</option>`;
+  
   updateLabOptions();
-
+  
   const dates = allRecords
   .map(record => record.date)
   .filter(date =>
@@ -469,57 +495,57 @@ function initializeFilters() {
     Number.isFinite(date.getTime())
   )
   .sort((a, b) => a - b);
-
-if (dates.length) {
-  const minDate = dateKey(dates[0]);
-  const maxDate = dateKey(dates[dates.length - 1]);
-
-  startDate.min = minDate;
-  startDate.max = maxDate;
-  endDate.min = minDate;
-  endDate.max = maxDate;
-
-  startDate.value = minDate;
-  endDate.value = maxDate;
-} else {
-  startDate.value = "";
-  endDate.value = "";
-  startDate.removeAttribute("min");
-  startDate.removeAttribute("max");
-  endDate.removeAttribute("min");
-  endDate.removeAttribute("max");
-}
+  
+  if (dates.length) {
+    const minDate = dateKey(dates[0]);
+    const maxDate = dateKey(dates[dates.length - 1]);
+    
+    startDate.min = minDate;
+    startDate.max = maxDate;
+    endDate.min = minDate;
+    endDate.max = maxDate;
+    
+    startDate.value = minDate;
+    endDate.value = maxDate;
+  } else {
+    startDate.value = "";
+    endDate.value = "";
+    startDate.removeAttribute("min");
+    startDate.removeAttribute("max");
+    endDate.removeAttribute("min");
+    endDate.removeAttribute("max");
+  }
 }
 
 
 function updateLabOptions() {
   const selectedBuilding = buildingFilter.value;
-
+  
   let records = allRecords;
-
+  
   if (selectedBuilding) {
     records = records.filter(
       record => record.building === selectedBuilding
     );
   }
-
+  
   const labs = unique(
     records.map(record => record.lab)
   ).sort(naturalSort);
-
+  
   const previous = labFilter.value;
-
+  
   labFilter.innerHTML =
-    `<option value="">All labs</option>` +
-    labs
-      .map(
-        lab =>
-          `<option value="${escapeHTML(lab)}">
+  `<option value="">All labs</option>` +
+  labs
+  .map(
+    lab =>
+      `<option value="${escapeHTML(lab)}">
              ${escapeHTML(lab)}
            </option>`
-      )
-      .join("");
-
+  )
+  .join("");
+  
   if (labs.includes(previous)) {
     labFilter.value = previous;
   }
@@ -529,15 +555,15 @@ function updateLabOptions() {
 function applyFilters() {
   const building = buildingFilter.value || "";
   const lab = labFilter.value || "";
-
+  
   const start = startDate.value
-    ? new Date(`${startDate.value}T00:00:00`)
-    : null;
-
+  ? new Date(`${startDate.value}T00:00:00`)
+  : null;
+  
   const end = endDate.value
-    ? new Date(`${endDate.value}T23:59:59.999`)
-    : null;
-
+  ? new Date(`${endDate.value}T23:59:59.999`)
+  : null;
+  
   // No data? Keep the dashboard in a safe empty state.
   if (!allRecords.length) {
     filteredRecords = [];
@@ -545,237 +571,237 @@ function applyFilters() {
     updateAllVisuals();
     return;
   }
-
+  
   filteredRecords = allRecords.filter(record => {
     if (building && record.building !== building) {
       return false;
     }
-
+    
     if (lab && record.lab !== lab) {
       return false;
     }
-
+    
     if (start && record.date < start) {
       return false;
     }
-
+    
     if (end && record.date > end) {
       return false;
     }
-
+    
     return true;
   });
-
+  
   summary = calculateSummary(filteredRecords);
-
+  
   // Clear a hood selection if it no longer exists in the filtered data.
   if (!summary.some(row => row.hoodKey === selectedHoodKey)) {
     selectedHoodKey = "";
     hoodFilter.value = "";
   }
-
+  
   updateAllVisuals();
 }
 
 
 /* ---------------------------------------------------------
-   Core pandas-equivalent analysis
-   --------------------------------------------------------- */
+Core pandas-equivalent analysis
+--------------------------------------------------------- */
 
 function calculateSummary(records) {
-
+  
   /*
-   * Group ALL inspection records by Hood Key.
-   * Do not exclude records with missing ACH or face velocity.
-   */
-
+  * Group ALL inspection records by Hood Key.
+  * Do not exclude records with missing ACH or face velocity.
+  */
+  
   const sorted = [...records].sort((a, b) => {
     const hoodCompare = naturalSort(a.hoodKey, b.hoodKey);
-
+    
     if (hoodCompare !== 0) {
       return hoodCompare;
     }
-
+    
     return a.date - b.date || a.rowNumber - b.rowNumber;
   });
-
+  
   const groups = new Map();
-
+  
   sorted.forEach(record => {
     if (!groups.has(record.hoodKey)) {
       groups.set(record.hoodKey, []);
     }
-
+    
     groups.get(record.hoodKey).push(record);
   });
-
-
+  
+  
   /*
-   * Build one summary row per hood.
-   */
-
+  * Build one summary row per hood.
+  */
+  
   const results = [];
-
+  
   for (const [hoodKey, hoodRecords] of groups) {
-
+    
     // All inspection records are already chronological.
     const first = hoodRecords[0];
     const latest = hoodRecords[hoodRecords.length - 1];
-
+    
     /*
-     * Find all valid ACH measurements.
-     */
+    * Find all valid ACH measurements.
+    */
     const achRecords = hoodRecords.filter(
       record => Number.isFinite(record.ach)
     );
-
+    
     /*
-     * Find all valid face velocity measurements.
-     */
+    * Find all valid face velocity measurements.
+    */
     const faceVelocityRecords = hoodRecords.filter(
       record => Number.isFinite(record.faceVelocity)
     );
-
+    
     /*
-     * Latest valid measurement for each metric.
-     */
+    * Latest valid measurement for each metric.
+    */
     const latestACHRecord =
-      achRecords.length
-        ? achRecords[achRecords.length - 1]
-        : null;
-
+    achRecords.length
+    ? achRecords[achRecords.length - 1]
+    : null;
+    
     const latestFaceVelocityRecord =
-      faceVelocityRecords.length
-        ? faceVelocityRecords[faceVelocityRecords.length - 1]
-        : null;
-
+    faceVelocityRecords.length
+    ? faceVelocityRecords[faceVelocityRecords.length - 1]
+    : null;
+    
     /*
-     * Calculate ACH comparisons using valid ACH records only.
-     */
+    * Calculate ACH comparisons using valid ACH records only.
+    */
     const previousACHRecord =
-      achRecords.length >= 2
-        ? achRecords[achRecords.length - 2]
-        : null;
-
+    achRecords.length >= 2
+    ? achRecords[achRecords.length - 2]
+    : null;
+    
     const previousACH =
-      previousACHRecord?.ach ?? null;
-
+    previousACHRecord?.ach ?? null;
+    
     let baselineACH = null;
-
+    
     if (achRecords.length >= 2) {
-
+      
       const previousRecords = achRecords.slice(0, -1);
-
+      
       const previousSum = previousRecords.reduce(
         (sum, record) => sum + record.ach,
         0
       );
-
+      
       baselineACH = previousSum / previousRecords.length;
     }
-
+    
     const latestACH =
-      latestACHRecord?.ach ?? null;
-
+    latestACHRecord?.ach ?? null;
+    
     const achDropBaseline =
-      latestACH !== null && baselineACH !== null
-        ? latestACH - baselineACH
-        : null;
-
+    latestACH !== null && baselineACH !== null
+    ? latestACH - baselineACH
+    : null;
+    
     const achDropPrevious =
-      latestACH !== null && previousACH !== null
-        ? latestACH - previousACH
-        : null;
-
+    latestACH !== null && previousACH !== null
+    ? latestACH - previousACH
+    : null;
+    
     const achDropPercentBaseline =
-      baselineACH !== null && baselineACH > 0
-        ? 100 * (latestACH - baselineACH) / baselineACH
-        : null;
-
+    baselineACH !== null && baselineACH > 0
+    ? 100 * (latestACH - baselineACH) / baselineACH
+    : null;
+    
     const achDropPercentPrevious =
-      previousACH !== null && previousACH > 0
-        ? 100 * (latestACH - previousACH) / previousACH
-        : null;
-
-
+    previousACH !== null && previousACH > 0
+    ? 100 * (latestACH - previousACH) / previousACH
+    : null;
+    
+    
     /*
-     * Store one summary row for this hood.
-     */
+    * Store one summary row for this hood.
+    */
     results.push({
-
+      
       hoodKey,
-
+      
       building: latest.building,
       lab: latest.lab,
       hood: latest.hood,
-
+      
       // First and last inspection dates, regardless of metric availability.
       firstTestDate: first.date,
       lastTestDate: latest.date,
-
+      
       // Preserve existing field names for table compatibility.
       firstInspection: first.date,
       latestInspection: latest.date,
-
+      
       // Latest available measurements, independently.
       latestACH,
       latestFaceVelocity:
-        latestFaceVelocityRecord?.faceVelocity ?? null,
-
+      latestFaceVelocityRecord?.faceVelocity ?? null,
+      
       // ACH comparison fields retained for existing dashboard logic.
       baselineACH,
       previousACH,
-
+      
       achDropBaseline,
       achDropPercentBaseline,
-
+      
       achDropPrevious,
       achDropPercentPrevious,
-
+      
       // Total inspections, including records with neither measurement.
       inspectionCount: hoodRecords.length,
-
+      
       // Number of valid measurements for each metric.
       achInspectionCount: achRecords.length,
       faceVelocityInspectionCount: faceVelocityRecords.length,
-
+      
       trendAvailable: achRecords.length >= 2
     });
   }
-
-
+  
+  
   /*
-   * Sort highest latest ACH first.
-   * Hoods without ACH measurements appear at the bottom.
-   */
+  * Sort highest latest ACH first.
+  * Hoods without ACH measurements appear at the bottom.
+  */
   return results.sort((a, b) => {
-
+    
     if (a.latestACH === null) return 1;
     if (b.latestACH === null) return -1;
-
+    
     return b.latestACH - a.latestACH;
   });
 }
 
 /* ---------------------------------------------------------
-   Deterioration rules
-   --------------------------------------------------------- */
+Deterioration rules
+--------------------------------------------------------- */
 
 function getDeteriorationStatus(row) {
-
+  
   if (!row.trendAvailable) {
     return {
       flagged: false,
       reasons: ["Insufficient inspection history"]
     };
   }
-
+  
   const reasons = [];
-
+  
   /*
-   * Rule 01:
-   * ACH increased >= 100 ACH
-   */
+  * Rule 01:
+  * ACH increased >= 100 ACH
+  */
   if (
     row.achDropBaseline >= 100
   ) {
@@ -783,14 +809,14 @@ function getDeteriorationStatus(row) {
       `ACH increased ≥ 100 ACH`
     );
   }
-
-
+  
+  
   /*
-   * Rule 02:
-   *
-   * Baseline is 200–400 inclusive AND
-   * latest is outside that range.
-   */
+  * Rule 02:
+  *
+  * Baseline is 200–400 inclusive AND
+  * latest is outside that range.
+  */
   if (
     row.baselineACH >= 200 &&
     row.baselineACH <= 400 &&
@@ -803,8 +829,8 @@ function getDeteriorationStatus(row) {
       `Crossed the 200–400 ACH range`
     );
   }
-
-
+  
+  
   return {
     flagged: reasons.length > 0,
     reasons
@@ -812,120 +838,120 @@ function getDeteriorationStatus(row) {
 }
 
 /*---------------------------------------------------------
-   Get Face Velocity Deterioration
-   ---------------------------------------------------------
+Get Face Velocity Deterioration
+---------------------------------------------------------
 */
 
 function getFaceVelocityDeteriorationStatus(hoodKey) {
-
+  
   const min = greenBoxRanges.faceVelocity.min;
   const max = greenBoxRanges.faceVelocity.max;
-
+  
   // Get valid face velocity measurements for this hood.
   const records = filteredRecords
-    .filter(record =>
-      record.hoodKey === hoodKey &&
-      Number.isFinite(record.faceVelocity)
-    )
-    .sort((a, b) =>
-      a.date - b.date ||
-      a.rowNumber - b.rowNumber
-    );
+  .filter(record =>
+    record.hoodKey === hoodKey &&
+    Number.isFinite(record.faceVelocity)
+  )
+  .sort((a, b) =>
+    a.date - b.date ||
+  a.rowNumber - b.rowNumber
+);
 
-  if (records.length < 2) {
-    return { flagged: false };
-  }
+if (records.length < 2) {
+  return { flagged: false };
+}
 
-  // Keep only the final valid measurement of each year.
-  const latestByYear = new Map();
+// Keep only the final valid measurement of each year.
+const latestByYear = new Map();
 
-  records.forEach(record => {
-    const year = record.date.getFullYear();
-    latestByYear.set(year, record);
-  });
+records.forEach(record => {
+  const year = record.date.getFullYear();
+  latestByYear.set(year, record);
+});
 
-  const annualRecords = [...latestByYear.values()];
+const annualRecords = [...latestByYear.values()];
 
-  // Must have measurements from at least two years.
-  if (annualRecords.length < 2) {
-    return { flagged: false };
-  }
+// Must have measurements from at least two years.
+if (annualRecords.length < 2) {
+  return { flagged: false };
+}
 
-  // Most recent valid face velocity measurement.
-  const latest = annualRecords[annualRecords.length - 1];
+// Most recent valid face velocity measurement.
+const latest = annualRecords[annualRecords.length - 1];
 
-  // Only compare against earlier years.
-  const previousYears = annualRecords.slice(0, -1);
+// Only compare against earlier years.
+const previousYears = annualRecords.slice(0, -1);
 
-  const latestOutsideGreen =
-    latest.faceVelocity < min ||
-    latest.faceVelocity > max;
+const latestOutsideGreen =
+latest.faceVelocity < min ||
+latest.faceVelocity > max;
 
-  const previouslyGreen = previousYears.some(record =>
-    record.faceVelocity >= min &&
-    record.faceVelocity <= max
-  );
+const previouslyGreen = previousYears.some(record =>
+  record.faceVelocity >= min &&
+  record.faceVelocity <= max
+);
 
-  return {
-    flagged: latestOutsideGreen && previouslyGreen,
-    latestFaceVelocity: latest.faceVelocity,
-    latestYear: latest.date.getFullYear(),
-    previouslyGreen
-  };
+return {
+  flagged: latestOutsideGreen && previouslyGreen,
+  latestFaceVelocity: latest.faceVelocity,
+  latestYear: latest.date.getFullYear(),
+  previouslyGreen
+};
 }
 
 /*---------------------------------------------------------
-   Get VAV failure Counts
-   ---------------------------------------------------------
+Get VAV failure Counts
+---------------------------------------------------------
 */
 
 function getVAVFailureStatus(row) {
-   const { min, max } = greenBoxRanges.ach;
+  const { min, max } = greenBoxRanges.ach;
   if (!Number.isFinite(row.latestACH)) {
     return {
       failing: false,
       reason: "No valid latest ACH measurement"
     };
   }
-
+  
   const failing = row.latestACH < min || row.latestACH > max;
-
+  
   return {
     failing,
     reason: failing
-      ? "Latest ACH outside the ${min}–${max} range"
-      : "Latest ACH within the acceptable range"
+    ? "Latest ACH outside the ${min}–${max} range"
+    : "Latest ACH within the acceptable range"
   };
 }
 
 /*---------------------------------------------------------
-   Get AFV Failure Counts
-   --------------------------------------------------------- */
+Get AFV Failure Counts
+--------------------------------------------------------- */
 
 function getAFVFailureStatus(row) {
   const { min, max } = greenBoxRanges.faceVelocity;
-
+  
   if (!Number.isFinite(row.latestFaceVelocity)) {
     return {
       failing: false,
       reason: "No valid latest face velocity measurement"
     };
   }
-
+  
   const failing =
-    row.latestFaceVelocity < min || row.latestFaceVelocity > max;
-
+  row.latestFaceVelocity < min || row.latestFaceVelocity > max;
+  
   return {
     failing,
     reason: failing
-      ? `Latest AFV outside the ${min}–${max} range`
-      : "Latest AFV within the acceptable range"
+    ? `Latest AFV outside the ${min}–${max} range`
+    : "Latest AFV within the acceptable range"
   };
 }
 
 /* ---------------------------------------------------------
-   Update dashboard
-   --------------------------------------------------------- */
+Update dashboard
+--------------------------------------------------------- */
 
 function updateAllVisuals() {
   updateKPIs();
@@ -946,8 +972,8 @@ function updateHeatmap() {
 
 
 /* ---------------------------------------------------------
-   Building Performance Comparison
-   --------------------------------------------------------- */
+Building Performance Comparison
+--------------------------------------------------------- */
 
 let buildingComparisonSort = "building";
 let buildingComparisonDirection = "asc";
@@ -956,15 +982,15 @@ function calculateBuildingComparison() {
   // Compare every building, regardless of building/lab selections.
   // Date limits still apply to the comparison.
   const start = startDate.value
-    ? new Date(`${startDate.value}T00:00:00`) : null;
+  ? new Date(`${startDate.value}T00:00:00`) : null;
   const end = endDate.value
-    ? new Date(`${endDate.value}T23:59:59.999`) : null;
-
+  ? new Date(`${endDate.value}T23:59:59.999`) : null;
+  
   const records = allRecords.filter(record =>
     (!start || record.date >= start) &&
     (!end || record.date <= end)
   ).sort((a, b) => a.date - b.date || a.rowNumber - b.rowNumber);
-
+  
   const hoods = new Map();
   const buildings = new Map();
   for (const record of records) {
@@ -979,7 +1005,7 @@ function calculateBuildingComparison() {
       });
     }
   }
-
+  
   for (const hoodRecords of hoods.values()) {
     const stats = buildings.get(hoodRecords[0].building);
     stats.hoodCount++;
@@ -991,20 +1017,20 @@ function calculateBuildingComparison() {
       }
       return null;
     };
-
+    
     const velocity = latest("faceVelocity");
     if (velocity !== null) {
       stats.velocityTotal += velocity;
       stats.velocityCount++;
       if (velocity < greenBoxRanges.faceVelocity.min) stats.lowVelocityCount++;
     }
-
+    
     const cov = latest("cov");
     if (cov !== null) {
       stats.covTotal += cov;
       stats.covCount++;
     }
-
+    
     const ach = latest("ach");
     if (ach !== null) {
       stats.achCount++;
@@ -1013,7 +1039,7 @@ function calculateBuildingComparison() {
       }
     }
   }
-
+  
   return [...buildings.values()].map(s => ({
     building: s.building,
     hoodCount: s.hoodCount,
@@ -1037,16 +1063,16 @@ function updateBuildingComparison() {
     }
     const cmp = typeof av === "string" ? naturalSort(av, bv) : (av - bv);
     return (buildingComparisonDirection === "asc" ? cmp : -cmp) ||
-      naturalSort(a.building, b.building);
+    naturalSort(a.building, b.building);
   });
-
+  
   const number = (value, digits = 1) =>
     Number.isFinite(value) ? formatNumber(value, digits) : "—";
   const percent = value => Number.isFinite(value) ? `${number(value)}%` : "—";
   const risk = value => !Number.isFinite(value) ? "" :
-    value >= 25 ? "building-risk-high" :
-    value >= 10 ? "building-risk-medium" : "building-risk-low";
-
+  value >= 25 ? "building-risk-high" :
+  value >= 10 ? "building-risk-medium" : "building-risk-low";
+  
   body.innerHTML = rows.length ? rows.map(r => `
     <tr>
       <td><strong>${escapeHTML(r.building)}</strong></td>
@@ -1058,225 +1084,225 @@ function updateBuildingComparison() {
     </tr>
   `).join("") :
     '<tr><td colspan="6" class="empty-cell">No buildings match the selected date range.</td></tr>';
-
-  document.querySelectorAll("[data-building-sort]").forEach(th => {
-    const active = th.dataset.buildingSort === buildingComparisonSort;
-    th.classList.toggle("sort-asc", active && buildingComparisonDirection === "asc");
-    th.classList.toggle("sort-desc", active && buildingComparisonDirection === "desc");
-    th.setAttribute("aria-sort", active ?
-      (buildingComparisonDirection === "asc" ? "ascending" : "descending") : "none");
-  });
-}
-
-document.querySelectorAll("[data-building-sort]").forEach(th => {
-  th.addEventListener("click", () => {
-    const column = th.dataset.buildingSort;
-    if (buildingComparisonSort === column) {
-      buildingComparisonDirection = buildingComparisonDirection === "asc" ? "desc" : "asc";
-    } else {
-      buildingComparisonSort = column;
-      buildingComparisonDirection = "asc";
+    
+    document.querySelectorAll("[data-building-sort]").forEach(th => {
+      const active = th.dataset.buildingSort === buildingComparisonSort;
+      th.classList.toggle("sort-asc", active && buildingComparisonDirection === "asc");
+      th.classList.toggle("sort-desc", active && buildingComparisonDirection === "desc");
+      th.setAttribute("aria-sort", active ?
+        (buildingComparisonDirection === "asc" ? "ascending" : "descending") : "none");
+      });
     }
-    updateBuildingComparison();
-  });
-});
-
-/* ---------------------------------------------------------
-   KPIs
-   --------------------------------------------------------- */
-
-function updateKPIs() {
-
-  const monitoredHoods = new Set(
-    filteredRecords.map(record => record.hoodKey)
-  );
-
-  const buildings = new Set(
-    filteredRecords.map(record => record.building)
-  );
-
-  const labs = new Set(
-    filteredRecords.map(
-      record => `${record.building} | ${record.lab}`
-    )
-  );
-
-  // ACH analytics still use summary.
-  const flagged = summary.filter(row =>
-     getFaceVelocityDeteriorationStatus(row.hoodKey).flagged
-   );
-
-  const failingVAVSystems = new Set(
-    summary
-      .filter(row => getVAVFailureStatus(row).failing)
-      .map(row => row.hoodKey)
-  );
-
-const failingAFVSystems = new Set(
-  summary
-    .filter(row => getAFVFailureStatus(row).failing)
-    .map(row => row.hoodKey)
-);
-
-  kpiHoods.textContent =
-    monitoredHoods.size.toLocaleString();
-
-  kpiBuildings.textContent =
-    buildings.size.toLocaleString();
-
-  kpiLabs.textContent =
-    labs.size.toLocaleString();
-
-  kpiFlagged.textContent =
-    flagged.length.toLocaleString();
-
-  kpiVAVFailing.textContent =
-    failingVAVSystems.size.toLocaleString();
-
-  kpiAFVFailing.textContent =
-    failingAFVSystems.size.toLocaleString();
-}
-
-
-
-/* ---------------------------------------------------------
-   Hood selector
-   --------------------------------------------------------- */
-
-function updateHoodSelector() {
-
-  /*const previous = selectedHoodKey;
-
-  const sorted = [...summary].sort(
-    (a, b) => naturalSort(a.hoodKey, b.hoodKey)
-  );
-
-  hoodFilter.innerHTML =
-    `<option value="">Select a hood</option>` +
-    sorted.map(row => `
+    
+    document.querySelectorAll("[data-building-sort]").forEach(th => {
+      th.addEventListener("click", () => {
+        const column = th.dataset.buildingSort;
+        if (buildingComparisonSort === column) {
+          buildingComparisonDirection = buildingComparisonDirection === "asc" ? "desc" : "asc";
+        } else {
+          buildingComparisonSort = column;
+          buildingComparisonDirection = "asc";
+        }
+        updateBuildingComparison();
+      });
+    });
+    
+    /* ---------------------------------------------------------
+    KPIs
+    --------------------------------------------------------- */
+    
+    function updateKPIs() {
+      
+      const monitoredHoods = new Set(
+        filteredRecords.map(record => record.hoodKey)
+      );
+      
+      const buildings = new Set(
+        filteredRecords.map(record => record.building)
+      );
+      
+      const labs = new Set(
+        filteredRecords.map(
+          record => `${record.building} | ${record.lab}`
+        )
+      );
+      
+      // ACH analytics still use summary.
+      const flagged = summary.filter(row =>
+        getFaceVelocityDeteriorationStatus(row.hoodKey).flagged
+      );
+      
+      const failingVAVSystems = new Set(
+        summary
+        .filter(row => getVAVFailureStatus(row).failing)
+        .map(row => row.hoodKey)
+      );
+      
+      const failingAFVSystems = new Set(
+        summary
+        .filter(row => getAFVFailureStatus(row).failing)
+        .map(row => row.hoodKey)
+      );
+      
+      kpiHoods.textContent =
+      monitoredHoods.size.toLocaleString();
+      
+      kpiBuildings.textContent =
+      buildings.size.toLocaleString();
+      
+      kpiLabs.textContent =
+      labs.size.toLocaleString();
+      
+      kpiFlagged.textContent =
+      flagged.length.toLocaleString();
+      
+      kpiVAVFailing.textContent =
+      failingVAVSystems.size.toLocaleString();
+      
+      kpiAFVFailing.textContent =
+      failingAFVSystems.size.toLocaleString();
+    }
+    
+    
+    
+    /* ---------------------------------------------------------
+    Hood selector
+    --------------------------------------------------------- */
+    
+    function updateHoodSelector() {
+      
+      /*const previous = selectedHoodKey;
+      
+      const sorted = [...summary].sort(
+      (a, b) => naturalSort(a.hoodKey, b.hoodKey)
+      );
+      
+      hoodFilter.innerHTML =
+      `<option value="">Select a hood</option>` +
+      sorted.map(row => `
       <option value="${escapeHTML(row.hoodKey)}">
-        ${escapeHTML(row.hoodKey)}
+      ${escapeHTML(row.hoodKey)}
       </option>
-    `).join("");
-
-
-  if (
-    previous &&
-    sorted.some(row => row.hoodKey === previous)
-  ) {
-    hoodFilter.value = previous;
-  } else {
-    selectedHoodKey = "";
-  } */
-   const previous = selectedHoodKey;
-
-  // Get every unique hood from filtered records.
-  const hoods = new Map();
-
-  filteredRecords.forEach(record => {
-    if (!hoods.has(record.hoodKey)) {
-      hoods.set(record.hoodKey, record);
-    }
-  });
-
-  const sorted = [...hoods.entries()].sort(
-    (a, b) => naturalSort(a[0], b[0])
-  );
-
-  hoodFilter.innerHTML =
-    `<option value="">Select a hood</option>` +
-    sorted.map(([key, record]) => `
+      `).join("");
+      
+      
+      if (
+      previous &&
+      sorted.some(row => row.hoodKey === previous)
+      ) {
+      hoodFilter.value = previous;
+      } else {
+        selectedHoodKey = "";
+      } */
+      const previous = selectedHoodKey;
+      
+      // Get every unique hood from filtered records.
+      const hoods = new Map();
+      
+      filteredRecords.forEach(record => {
+        if (!hoods.has(record.hoodKey)) {
+          hoods.set(record.hoodKey, record);
+        }
+      });
+      
+      const sorted = [...hoods.entries()].sort(
+        (a, b) => naturalSort(a[0], b[0])
+      );
+      
+      hoodFilter.innerHTML =
+      `<option value="">Select a hood</option>` +
+      sorted.map(([key, record]) => `
       <option value="${escapeHTML(key)}">
         ${escapeHTML(key)}
       </option>
     `).join("");
-
-  if (
-    previous &&
-    hoods.has(previous)
-  ) {
-    hoodFilter.value = previous;
-  } else {
-    selectedHoodKey = "";
-    hoodFilter.value = "";
-  }
-}
-
-
-/* ---------------------------------------------------------
-   Inspection table
-   --------------------------------------------------------- */
-/*Sorting table*/
-
-function sortSummary(data) {
-
-  return [...data].sort((a, b) => {
-
-    let valueA;
-    let valueB;
-
-    switch (sortColumn) {
-
-      case "status":
-        valueA = getFaceVelocityDeteriorationStatus(a.hoodKey).flagged ? 1 : 0;
-        valueB = getFaceVelocityDeteriorationStatus(b.hoodKey).flagged ? 1 : 0;
-        break;
-
-      case "building":
-      case "lab":
-      case "hood":
-        valueA = a[sortColumn] || "";
-        valueB = b[sortColumn] || "";
-        break;
-
-      case "firstInspection":
-      case "latestInspection":
-        valueA = a[sortColumn]?.getTime() ?? -Infinity;
-        valueB = b[sortColumn]?.getTime() ?? -Infinity;
-        break;
-
-      default:
-        valueA = a[sortColumn] ?? -Infinity;
-        valueB = b[sortColumn] ?? -Infinity;
+      
+      if (
+        previous &&
+        hoods.has(previous)
+      ) {
+        hoodFilter.value = previous;
+      } else {
+        selectedHoodKey = "";
+        hoodFilter.value = "";
+      }
     }
-
-    let comparison;
-
-    if (
-      typeof valueA === "string" &&
-      typeof valueB === "string"
-    ) {
-      comparison = naturalSort(valueA, valueB);
-    } else {
-      comparison = valueA - valueB;
+    
+    
+    /* ---------------------------------------------------------
+    Inspection table
+    --------------------------------------------------------- */
+    /*Sorting table*/
+    
+    function sortSummary(data) {
+      
+      return [...data].sort((a, b) => {
+        
+        let valueA;
+        let valueB;
+        
+        switch (sortColumn) {
+          
+          case "status":
+          valueA = getFaceVelocityDeteriorationStatus(a.hoodKey).flagged ? 1 : 0;
+          valueB = getFaceVelocityDeteriorationStatus(b.hoodKey).flagged ? 1 : 0;
+          break;
+          
+          case "building":
+          case "lab":
+          case "hood":
+          valueA = a[sortColumn] || "";
+          valueB = b[sortColumn] || "";
+          break;
+          
+          case "firstInspection":
+          case "latestInspection":
+          valueA = a[sortColumn]?.getTime() ?? -Infinity;
+          valueB = b[sortColumn]?.getTime() ?? -Infinity;
+          break;
+          
+          default:
+          valueA = a[sortColumn] ?? -Infinity;
+          valueB = b[sortColumn] ?? -Infinity;
+        }
+        
+        let comparison;
+        
+        if (
+          typeof valueA === "string" &&
+          typeof valueB === "string"
+        ) {
+          comparison = naturalSort(valueA, valueB);
+        } else {
+          comparison = valueA - valueB;
+        }
+        
+        return sortDirection === "asc"
+        ? comparison
+        : -comparison;
+      });
     }
-
-    return sortDirection === "asc"
-      ? comparison
-      : -comparison;
-  });
-}
-
-function updateTable() {
-
-  tableCount.textContent =
-    `${summary.length} hoods`;
-
-  if (!summary.length) {
-    resultsBody.innerHTML = `
+    
+    function updateTable() {
+      
+      tableCount.textContent =
+      `${summary.length} hoods`;
+      
+      if (!summary.length) {
+        resultsBody.innerHTML = `
       <tr>
         <td colspan="7" class="empty-cell">
           No inspection records match the current filters.
         </td>
       </tr>
     `;
-    return;
-  }
-
-  resultsBody.innerHTML = sortSummary(summary)
-    .map(row => {
-
-      return `
+        return;
+      }
+      
+      resultsBody.innerHTML = sortSummary(summary)
+      .map(row => {
+        
+        return `
         <tr>
           <td>${escapeHTML(row.building)}</td>
 
@@ -1301,616 +1327,578 @@ function updateTable() {
           <td>${formatNumber(row.latestFaceVelocity, 2)}</td>
         </tr>
       `;
-
-    }).join("");
-
-  resultsBody
-    .querySelectorAll(".table-hood-button")
-    .forEach(button => {
-
-      button.addEventListener("click", () => {
-
-        selectHoodAndShowHistory(button.dataset.hoodKey);
+        
+      }).join("");
+      
+      resultsBody
+      .querySelectorAll(".table-hood-button")
+      .forEach(button => {
+        
+        button.addEventListener("click", () => {
+          
+          selectHoodAndShowHistory(button.dataset.hoodKey);
+        });
       });
-    });
-}
-
-
-/* ---------------------------------------------------------
-   Trend chart
-   --------------------------------------------------------- */
-
-function updateTrendChart() {
-
-  if (!selectedHoodKey) {
-
-    Plotly.react(
-      trendChart,
-      [],
-      {
-        ...baseChartLayout("Select a hood to view ACH history"),
-        xaxis: { visible: false },
-        yaxis: { visible: false }
-      },
-      plotConfig()
-    );
-
-    return;
-  }
-
-
-  const records = filteredRecords
-    .filter(
-      record => record.hoodKey === selectedHoodKey
-    )
-    .sort((a, b) => a.date - b.date);
-
-
-  if (!records.length) {
-    return;
-  }
-
-
-  const selectedSummary =
-    summary.find(
-      row => row.hoodKey === selectedHoodKey
-    );
-
-
-  const trace = {
-    x: records.map(record => record.date),
-    y: records.map(record => record.ach),
-    type: "scatter",
-    mode: "lines+markers",
-    name: "ACH",
-    hovertemplate:
-      "<b>%{x|%b %d, %Y}</b><br>" +
-      "ACH: %{y:.1f}<extra></extra>"
-  };
-
-
-  const shapes = [];
-   
-  if (selectedSummary) {
-
-    shapes.push({
-      type: "rect",
-      x0: records[0].date,
-      x1: records[records.length - 1].date,
-      y0: greenBoxRanges.ach.min,
-      y1: greenBoxRanges.ach.max,
-      fillcolor: "rgba(34, 197, 94, 0.20)",
-      line: {
-         color: "rgba(34, 197, 94, 0.5)",
-         width: 1
-      },
-      layer: "below"
-    });
-  }
-
-
-  const layout = {
-    ...baseChartLayout(
-      `${selectedSummary?.hood || ""} — ACH history`
-    ),
-
-    xaxis: {
-      title: "Inspection date",
-      type: "date"
-    },
-
-    yaxis: {
-      title: "ACH",
-      rangemode: "tozero"
-    },
-
-    shapes
-  };
-
-
-  Plotly.react(
-    trendChart,
-    [trace],
-    layout,
-    plotConfig()
-  );
-}
-
-
-/* ---------------------------------------------------------
-   Face Velocity History chart
-   Replaces the Deterioration Ranking chart
-   --------------------------------------------------------- */
-
-function updateFaceVelocityChart() {
-  if (!selectedHoodKey) {
-    Plotly.react(
-      rankingChart,
-      [],
-      {
+    }
+    
+    
+    /* ---------------------------------------------------------
+    Trend chart
+    --------------------------------------------------------- */
+    
+    function updateTrendChart() {
+      
+      if (!selectedHoodKey) {
+        
+        Plotly.react(
+          trendChart,
+          [],
+          {
+            ...baseChartLayout("Select a hood to view ACH history"),
+            xaxis: { visible: false },
+            yaxis: { visible: false }
+          },
+          plotConfig()
+        );
+        
+        return;
+      }
+      
+      
+      const records = filteredRecords
+      .filter(
+        record => record.hoodKey === selectedHoodKey
+      )
+      .sort((a, b) => a.date - b.date);
+      
+      
+      if (!records.length) {
+        return;
+      }
+      
+      
+      const selectedSummary =
+      summary.find(
+        row => row.hoodKey === selectedHoodKey
+      );
+      
+      
+      const trace = {
+        x: records.map(record => record.date),
+        y: records.map(record => record.ach),
+        type: "scatter",
+        mode: "lines+markers",
+        name: "ACH",
+        hovertemplate:
+        "<b>%{x|%b %d, %Y}</b><br>" +
+        "ACH: %{y:.1f}<extra></extra>"
+      };
+      
+      
+      const shapes = [];
+      
+      if (selectedSummary) {
+        
+        shapes.push({
+          type: "rect",
+          x0: records[0].date,
+          x1: records[records.length - 1].date,
+          y0: greenBoxRanges.ach.min,
+          y1: greenBoxRanges.ach.max,
+          fillcolor: "rgba(34, 197, 94, 0.20)",
+          line: {
+            color: "rgba(34, 197, 94, 0.5)",
+            width: 1
+          },
+          layer: "below"
+        });
+      }
+      
+      
+      const layout = {
         ...baseChartLayout(
-          "Select a hood to view Face Velocity History"
+          `${selectedSummary?.hood || ""} — ACH history`
         ),
-        xaxis: { visible: false },
-        yaxis: { visible: false }
-      },
-      plotConfig()
-    );
-    return;
-  }
-
-  const records = filteredRecords
-    .filter(record =>
-      record.hoodKey === selectedHoodKey &&
-      Number.isFinite(record.faceVelocity)
-    )
-    .sort((a, b) => a.date - b.date);
-
-  if (!records.length) {
-    Plotly.react(
-      rankingChart,
-      [],
-      baseChartLayout(
-        "No face velocity data available for this hood"
-      ),
-      plotConfig()
-    );
-    return;
-  }
-
-  const trace = {
-    x: records.map(record => record.date),
-    y: records.map(record => record.faceVelocity),
-    type: "scatter",
-    mode: "lines+markers",
-    name: "Face velocity",
-    hovertemplate:
-      "<b>%{x|%b %d, %Y}</b><br>" +
-      "Face velocity: %{y:.2f}<extra></extra>"
-  };
-   
-  // Show the first recorded face velocity as a baseline.
-  const baseline = records[0].faceVelocity;
-
-  const shapes = [
-     {
-       type: "rect",
-       xref: "paper",
-       x0: 0,
-       x1: 1,
-       yref: "y",
-       y0: greenBoxRanges.faceVelocity.min,
-       y1: greenBoxRanges.faceVelocity.max,
-       fillcolor: "rgba(34, 197, 94, 0.20)",
-       line: {
-         color: "rgba(34, 197, 94, 0.5)",
-         width: 1
-       },
-       layer: "below"
-     }
-   ];
-
-  const layout = {
-    ...baseChartLayout(
-      `${records[0].hood} — Face Velocity History`
-    ),
-    xaxis: {
-      title: "Inspection date",
-      type: "date"
-    },
-    yaxis: {
-      title: "Face velocity",
-      rangemode: "tozero"
-    },
-    shapes
-  };
-
-  Plotly.react(
-    rankingChart,
-    [trace],
-    layout,
-    plotConfig()
-  );
-}
-
-
-function rankingValue(row, metric) {
-
-  if (metric === "percent") {
-    return Math.abs(
-      row.achDropPercentBaseline ?? 0
-    );
-  }
-
-  if (metric === "drop") {
-    return Math.max(
-      row.achDropBaseline,
-      0
-    );
-  }
-
-  return Math.abs(
-    row.achDropBaseline
-  );
-}
-
-
-/* ---------------------------------------------------------
-   Heatmap
-   --------------------------------------------------------- */
-
-function setGreenBoxDefaults() {
-    const metric = heatmapMetric.value || "ach";
-
-    document.getElementById("greenY0").value =
-        greenBoxRanges[metric].min;
-
-    document.getElementById("greenY1").value =
-        greenBoxRanges[metric].max;
-}
-
-function updateHeatmapChart() {
-  const selectedBuilding = buildingFilter.value;
-  const metric = heatmapMetric.value || "ach";
-
-  const y0Input = document.getElementById("greenY0");
-  const y1Input = document.getElementById("greenY1");
-
-   const metricField =
-     metric === "faceVelocity" ? "faceVelocity" : "ach";
-   
-   const metricLabel =
-     metric === "faceVelocity" ? "Face velocity" : "ACH";
-   
-   heatmapTitle.textContent =
-     `${metricLabel} by Hood and Inspection Period`;
-   
-  if (!selectedBuilding) {
-    Plotly.react(
-      heatmapChart,
-      [],
-      {
-        ...baseChartLayout(
-          "Select a building to view hood ACH"
-        ),
-        xaxis: { visible: false },
-        yaxis: { visible: false },
-        annotations: [{
-          text: "Please select a building first.",
-          x: 0.5,
-          y: 0.5,
+        
+        xaxis: {
+          title: "Inspection date",
+          type: "date"
+        },
+        
+        yaxis: {
+          title: "ACH",
+          rangemode: "tozero"
+        },
+        
+        shapes
+      };
+      
+      
+      Plotly.react(
+        trendChart,
+        [trace],
+        layout,
+        plotConfig()
+      );
+    }
+    
+    
+    /* ---------------------------------------------------------
+    Face Velocity History chart
+    Replaces the Deterioration Ranking chart
+    --------------------------------------------------------- */
+    
+    function updateFaceVelocityChart() {
+      if (!selectedHoodKey) {
+        Plotly.react(
+          rankingChart,
+          [],
+          {
+            ...baseChartLayout(
+              "Select a hood to view Face Velocity History"
+            ),
+            xaxis: { visible: false },
+            yaxis: { visible: false }
+          },
+          plotConfig()
+        );
+        return;
+      }
+      
+      const records = filteredRecords
+      .filter(record =>
+        record.hoodKey === selectedHoodKey &&
+        Number.isFinite(record.faceVelocity)
+      )
+      .sort((a, b) => a.date - b.date);
+      
+      if (!records.length) {
+        Plotly.react(
+          rankingChart,
+          [],
+          baseChartLayout(
+            "No face velocity data available for this hood"
+          ),
+          plotConfig()
+        );
+        return;
+      }
+      
+      const trace = {
+        x: records.map(record => record.date),
+        y: records.map(record => record.faceVelocity),
+        type: "scatter",
+        mode: "lines+markers",
+        name: "Face velocity",
+        hovertemplate:
+        "<b>%{x|%b %d, %Y}</b><br>" +
+        "Face velocity: %{y:.2f}<extra></extra>"
+      };
+      
+      // Show the first recorded face velocity as a baseline.
+      const baseline = records[0].faceVelocity;
+      
+      const shapes = [
+        {
+          type: "rect",
           xref: "paper",
-          yref: "paper",
-          showarrow: false,
-          font: { size: 14 }
-        }]
-      },
-      plotConfig()
+          x0: 0,
+          x1: 1,
+          yref: "y",
+          y0: greenBoxRanges.faceVelocity.min,
+          y1: greenBoxRanges.faceVelocity.max,
+          fillcolor: "rgba(34, 197, 94, 0.20)",
+          line: {
+            color: "rgba(34, 197, 94, 0.5)",
+            width: 1
+          },
+          layer: "below"
+        }
+      ];
+      
+      const layout = {
+        ...baseChartLayout(
+          `${records[0].hood} — Face Velocity History`
+        ),
+        xaxis: {
+          title: "Inspection date",
+          type: "date"
+        },
+        yaxis: {
+          title: "Face velocity",
+          rangemode: "tozero"
+        },
+        shapes
+      };
+      
+      Plotly.react(
+        rankingChart,
+        [trace],
+        layout,
+        plotConfig()
+      );
+    }
+    
+    
+    function rankingValue(row, metric) {
+      
+      if (metric === "percent") {
+        return Math.abs(
+          row.achDropPercentBaseline ?? 0
+        );
+      }
+      
+      if (metric === "drop") {
+        return Math.max(
+          row.achDropBaseline,
+          0
+        );
+      }
+      
+      return Math.abs(
+        row.achDropBaseline
+      );
+    }
+    
+    
+    /* ---------------------------------------------------------
+    Heatmap
+    --------------------------------------------------------- */
+    
+    function setGreenBoxDefaults() {
+      const metric = heatmapMetric.value || "ach";
+      document.getElementById("greenY0").disabled = metric === "crossDraft";
+      document.getElementById("greenY1").parentElement.firstChild.textContent = metric === "crossDraft" ? "Maximum (% of face velocity) " : "Green range maximum ";
+      
+      document.getElementById("greenY0").value =
+      greenBoxRanges[metric].min ?? "";
+      
+      document.getElementById("greenY1").value =
+      greenBoxRanges[metric].max ?? "";
+    }
+    
+    function updateHeatmapChart() {
+      const selectedBuilding = buildingFilter.value;
+      const metric = heatmapMetric.value || "ach";
+      
+      const y0Input = document.getElementById("greenY0");
+      const y1Input = document.getElementById("greenY1");
+      
+      const metricField = metric;
+      
+      const metricLabel = metricLabels[metric];
+      
+      heatmapTitle.textContent =
+      `${metricLabel} by Hood and Inspection Period`;
+      
+      if (!selectedBuilding) {
+        Plotly.react(
+          heatmapChart,
+          [],
+          {
+            ...baseChartLayout(
+              "Select a building to view hood ACH"
+            ),
+            xaxis: { visible: false },
+            yaxis: { visible: false },
+            annotations: [{
+              text: "Please select a building first.",
+              x: 0.5,
+              y: 0.5,
+              xref: "paper",
+              yref: "paper",
+              showarrow: false,
+              font: { size: 14 }
+            }]
+          },
+          plotConfig()
+        );
+        return;
+      }
+      
+      // Keep every inspection, not just the latest per hood.
+      
+      const records = filteredRecords
+      .filter(record =>
+        record.building === selectedBuilding &&
+        Number.isFinite(record[metricField])
+      )
+      .sort((a, b) =>
+        naturalSort(a.hood, b.hood) ||
+      a.date - b.date
     );
-    return;
-  }
-
-  // Keep every inspection, not just the latest per hood.
-   
-  const records = filteredRecords
-     .filter(record =>
-       record.building === selectedBuilding &&
-       Number.isFinite(record[metricField])
-     )
-     .sort((a, b) =>
-       naturalSort(a.hood, b.hood) ||
-       a.date - b.date
-     );
-
-  if (!records.length) {
+    
+    if (!records.length) {
+      Plotly.react(
+        heatmapChart,
+        [],
+        baseChartLayout(
+          `${selectedBuilding} — No matching inspections`
+        ),
+        plotConfig()
+      );
+      return;
+    }
+    
+    /*
+    * Assign each hood a stable categorical X position.
+    * Include lab in the key so identically named hoods
+    * in different labs are distinguishable.
+    */
+    const hoodKeys = [...new Set(
+      records.map(record => record.hoodKey)
+    )].sort(naturalSort);
+    
+    const hoodLabels = hoodKeys.map(key => {
+      const record = records.find(r => r.hoodKey === key);
+      return `${record.lab} · ${record.hood}`;
+    });
+    
+    const hoodPosition = new Map(
+      hoodKeys.map((key, index) => [key, index])
+    );
+    
+    /*
+    * Inspection-period color groups.
+    * Adjust these boundaries or labels to match your
+    * actual inspection schedule.
+    */
+    function getInspectionPeriod(date) {
+      return String(date.getFullYear());
+    }
+    
+    // Discover all years present in the filtered records.
+    const periods = [...new Set(
+      records.map(record => getInspectionPeriod(record.date))
+    )].sort((a, b) => Number(a) - Number(b));
+    
+    // Assign a distinct marker shape to each year.
+    function yearShape(index) {
+      const shapes = [
+        "circle",
+        "square",
+        "diamond",
+        "triangle-up",
+        "cross",
+        "star",
+        "hexagon",
+        "triangle-down"
+      ];
+      
+      return shapes[index % shapes.length];
+    }
+    
+    // Get user-defined minimum and maximum values.
+    const minValue = Number(y0Input.value);
+    const maxValue = Number(y1Input.value);
+    
+    let traces = periods.map((period, periodIndex) => {
+      const periodRecords = records.filter(
+        record => getInspectionPeriod(record.date) === period
+      );
+      
+      return {
+        type: "scatter",
+        mode: "markers",
+        name: period,
+        
+        x: periodRecords.map(
+          record => hoodPosition.get(record.hoodKey)
+        ),
+        
+        y: periodRecords.map(record => record[metricField]),
+        
+        marker: {
+          symbol: yearShape(periodIndex),
+          
+          // Red if outside user-defined limits; green otherwise.
+          color: periodRecords.map(record => {
+            const value = Number(record[metricField]);
+            
+            const status = metricStatus(metric, record); return status === "unknown" ? "#64748b" : status === "within" ? "#22c55e" : "#ef4444";
+          }),
+          
+          size: 10,
+          opacity: 0.85,
+          
+          line: {
+            color: "rgba(0, 0, 0, 0.25)",
+            width: 1
+          }
+        },
+        
+        customdata: periodRecords.map(record => [
+          record.building,
+          record.lab,
+          record.hood,
+          record.date,
+          record[metricField],
+          metricLimits(metric, record)?.max ?? "N/A"
+        ]),
+        
+        hovertemplate:
+        "<b>%{customdata[2]}</b><br>" +
+        "Building: %{customdata[0]}<br>" +
+        "Lab: %{customdata[1]}<br>" +
+        "Inspection date: %{customdata[3]|%b %d, %Y}<br>" +
+        `${metricLabel}: %{customdata[4]:${metric === "roomPressure" ? ".4f" : ".2f"}}<br>` +
+        (metric === "crossDraft" ? "Exclusive limit: %{customdata[5]} fpm<br>" : "") +
+        "Period: " + period +
+        "<extra></extra>"
+      };
+    });
+    
     Plotly.react(
       heatmapChart,
-      [],
-      baseChartLayout(
-        `${selectedBuilding} — No matching inspections`
-      ),
+      traces,
+      {
+        ...baseChartLayout(
+          `${selectedBuilding} — ${metricLabel} by Hood and Inspection Period`
+        ),
+        margin: {
+          l: 75,
+          r: 25,
+          t: 60,
+          b: 160
+        },
+        xaxis: {
+          title: "Hood name",
+          tickmode: "array",
+          tickvals: hoodKeys.map((_, index) => index),
+          ticktext: hoodLabels,
+          tickangle: -45,
+          automargin: true,
+          zeroline: false
+        },
+        yaxis: {
+          title: metricLabel,
+          rangemode: "tozero",
+          autorange: true
+        },       shapes: metric !== "crossDraft" && greenBoxRanges[metric].min !== null && greenBoxRanges[metric].max !== null ? [{type:"rect", xref:"paper", x0:0,x1:1,yref:"y",y0:greenBoxRanges[metric].min,y1:greenBoxRanges[metric].max,fillcolor:"rgba(34,197,94,.20)",line:{width:0},layer:"below"}] : [],
+        
+        showlegend: true,
+        legend: {
+          orientation: "h",
+          y: -1,
+          x: 0,
+          title: { text: "Hood Test Year:" }
+        },
+        hovermode: "closest"
+      },
       plotConfig()
     );
-    return;
   }
-
-  /*
-   * Assign each hood a stable categorical X position.
-   * Include lab in the key so identically named hoods
-   * in different labs are distinguishable.
-   */
-  const hoodKeys = [...new Set(
-    records.map(record => record.hoodKey)
-  )].sort(naturalSort);
-
-  const hoodLabels = hoodKeys.map(key => {
-    const record = records.find(r => r.hoodKey === key);
-    return `${record.lab} · ${record.hood}`;
+  
+  heatmapMetric.addEventListener("change", () => {
+    setGreenBoxDefaults();
+    updateHeatmapChart();
+    updateYearlyPassSummary();
+    updateTrendChart();
+    updateFaceVelocityChart();
   });
-
-  const hoodPosition = new Map(
-    hoodKeys.map((key, index) => [key, index])
-  );
-
-  /*
-   * Inspection-period color groups.
-   * Adjust these boundaries or labels to match your
-   * actual inspection schedule.
-   */
-    function getInspectionPeriod(date) {
-    return String(date.getFullYear());
-  }
-
-  // Discover all years present in the filtered records.
-   const periods = [...new Set(
-     records.map(record => getInspectionPeriod(record.date))
-   )].sort((a, b) => Number(a) - Number(b));
-   
-   // Assign a distinct marker shape to each year.
-   function yearShape(index) {
-     const shapes = [
-       "circle",
-       "square",
-       "diamond",
-       "triangle-up",
-       "cross",
-       "star",
-       "hexagon",
-       "triangle-down"
-     ];
-   
-     return shapes[index % shapes.length];
-   }
-
-   // Get user-defined minimum and maximum values.
-   const minValue = Number(y0Input.value);
-   const maxValue = Number(y1Input.value);
-   
-   let traces = periods.map((period, periodIndex) => {
-     const periodRecords = records.filter(
-       record => getInspectionPeriod(record.date) === period
-     );
-   
-     return {
-       type: "scatter",
-       mode: "markers",
-       name: period,
-   
-       x: periodRecords.map(
-         record => hoodPosition.get(record.hoodKey)
-       ),
-   
-       y: periodRecords.map(record => record[metricField]),
-   
-       marker: {
-         symbol: yearShape(periodIndex),
-   
-         // Red if outside user-defined limits; green otherwise.
-         color: periodRecords.map(record => {
-           const value = Number(record[metricField]);
-   
-           return (value < minValue || value > maxValue)
-             ? "#ef4444"
-             : "#22c55e";
-         }),
-   
-         size: 10,
-         opacity: 0.85,
-   
-         line: {
-           color: "rgba(0, 0, 0, 0.25)",
-           width: 1
-         }
-       },
-   
-       customdata: periodRecords.map(record => [
-         record.building,
-         record.lab,
-         record.hood,
-         record.date,
-         record[metricField]
-       ]),
-   
-       hovertemplate:
-         "<b>%{customdata[2]}</b><br>" +
-         "Building: %{customdata[0]}<br>" +
-         "Lab: %{customdata[1]}<br>" +
-         "Inspection date: %{customdata[3]|%b %d, %Y}<br>" +
-         `${metricLabel}: %{customdata[4]:.2f}<br>` +
-         "Period: " + period +
-         "<extra></extra>"
-     };
-   });
-
-  Plotly.react(
-    heatmapChart,
-    traces,
-    {
-      ...baseChartLayout(
-        `${selectedBuilding} — ${metricLabel} by Hood and Inspection Period`
-      ),
-      margin: {
-        l: 75,
-        r: 25,
-        t: 60,
-        b: 160
-      },
-      xaxis: {
-        title: "Hood name",
-        tickmode: "array",
-        tickvals: hoodKeys.map((_, index) => index),
-        ticktext: hoodLabels,
-        tickangle: -45,
-        automargin: true,
-        zeroline: false
-      },
-      yaxis: {
-        title: metric === "faceVelocity"
-          ? "Face velocity"
-          : "Air changes per hour (ACH)",
-        rangemode: "tozero",
-        autorange: true
-      },
-          shapes:
-           metric === "ach"
-             ? [
-                 {
-                   type: "rect",
-                   xref: "paper",
-                   x0: 0,
-                   x1: 1,
-                   yref: "y",
-                   y0: Number(document.getElementById("greenY0").value),
-                   y1: Number(document.getElementById("greenY1").value),
-                   fillcolor: "rgba(34, 197, 94, 0.20)",
-                   line: {
-                     color: "rgba(34, 197, 94, 0.5)",
-                     width: 1
-                   },
-                   layer: "below"
-                 }
-               ]
-             : metric === "faceVelocity"
-             ? [
-                 {
-                   type: "rect",
-                   xref: "paper",
-                   x0: 0,
-                   x1: 1,
-                   yref: "y",
-                   y0: Number(document.getElementById("greenY0").value),
-                   y1: Number(document.getElementById("greenY1").value),
-                   fillcolor: "rgba(34, 197, 94, 0.20)",
-                   line: {
-                     color: "rgba(34, 197, 94, 0.5)",
-                     width: 1
-                   },
-                   layer: "below"
-                 }
-               ]
-             : [],
-      showlegend: true,
-      legend: {
-        orientation: "h",
-        y: -1,
-        x: 0,
-        title: { text: "Hood Test Year:" }
-      },
-      hovermode: "closest"
-    },
-    plotConfig()
-  );
-}
-
-heatmapMetric.addEventListener("change", () => {
-   setGreenBoxDefaults();
-   updateHeatmapChart();
-   updateYearlyPassSummary();
-   updateTrendChart();
-   updateFaceVelocityChart();
-});
-
-/* -----------------------------
-
-*/
-
-function updateYearlyPassSummary() {
-  const container = document.getElementById("yearlyPassContent");
-  const building = buildingFilter.value;
-  const metric = heatmapMetric.value || "ach";
-
-  const y0Input = document.getElementById("greenY0");
-  const y1Input = document.getElementById("greenY1");
-
-  if (!building) {
-    container.textContent = "Select a building to view yearly results.";
-    return;
-  }
-
-  const metricField =
-    metric === "faceVelocity" ? "faceVelocity" : "ach";
-
-  const metricLabel =
-    metric === "faceVelocity" ? "Face Velocity" : "ACH";
-
-  const lowerLimit = Number(y0Input.value);
-  const upperLimit = Number(y1Input.value);
-
-  const start = startDate.value
+  
+  /* -----------------------------
+  
+  */
+  
+  function updateYearlyPassSummary() {
+    const container = document.getElementById("yearlyPassContent");
+    const building = buildingFilter.value;
+    const metric = heatmapMetric.value || "ach";
+    
+    const y0Input = document.getElementById("greenY0");
+    const y1Input = document.getElementById("greenY1");
+    
+    if (!building) {
+      container.textContent = "Select a building to view yearly results.";
+      return;
+    }
+    
+    const metricField = metric;
+    
+    const metricLabel = metricLabels[metric];
+    
+    const lowerLimit = Number(y0Input.value);
+    const upperLimit = Number(y1Input.value);
+    
+    const start = startDate.value
     ? new Date(`${startDate.value}T00:00:00`)
     : null;
-
-  const end = endDate.value
+    
+    const end = endDate.value
     ? new Date(`${endDate.value}T23:59:59.999`)
     : null;
-
-  // Keep the summary consistent with the active dashboard filters.
-  const records = allRecords.filter(record =>
-    record.building === building &&
-    (!labFilter.value || record.lab === labFilter.value) &&
-    (!start || record.date >= start) &&
-    (!end || record.date <= end) &&
-    Number.isFinite(record[metricField])
-  );
-
-  // Keep the latest valid measurement for each hood in each year.
-  const latestByHoodYear = new Map();
-
-  records.forEach(record => {
-    const year = record.date.getFullYear();
-    const key = `${year}|${record.hoodKey}`;
-    const existing = latestByHoodYear.get(key);
-
-    if (!existing || record.date > existing.date ||
+    
+    // Keep the summary consistent with the active dashboard filters.
+    const records = allRecords.filter(record =>
+      record.building === building &&
+      (!labFilter.value || record.lab === labFilter.value) &&
+      (!start || record.date >= start) &&
+      (!end || record.date <= end) &&
+      Number.isFinite(record[metricField])
+    );
+    
+    // Keep the latest valid measurement for each hood in each year.
+    const latestByHoodYear = new Map();
+    
+    records.forEach(record => {
+      const year = record.date.getFullYear();
+      const key = `${year}|${record.hoodKey}`;
+      const existing = latestByHoodYear.get(key);
+      
+      if (!existing || record.date > existing.date ||
         (record.date.getTime() === existing.date.getTime() &&
-         record.rowNumber > existing.rowNumber)) {
-      latestByHoodYear.set(key, record);
-    }
-  });
-
-  const yearly = new Map();
-
-  latestByHoodYear.forEach(record => {
-    const year = record.date.getFullYear();
-
-    if (!yearly.has(year)) {
-      yearly.set(year, {
-        below: 0,
-        within: 0,
-        above: 0,
-        total: 0
+        record.rowNumber > existing.rowNumber)) {
+          latestByHoodYear.set(key, record);
+        }
       });
-    }
-
-    const stats = yearly.get(year);
-    const value = record[metricField];
-
-    stats.total++;
-
-    if (value < lowerLimit) {
-      stats.below++;
-    } else if (value > upperLimit) {
-      stats.above++;
-    } else {
-      stats.within++;
-    }
-  });
-
-  if (!yearly.size) {
-    container.textContent =
-      `No ${metricLabel} measurements match the current filters.`;
-    return;
-  }
-
-  const percentage = (count, total) =>
-    total ? `${(count / total * 100).toFixed(1)}%` : "—";
-
-  const years = [...yearly.keys()].sort((a, b) => a - b);
-
-  container.innerHTML = `
+      
+      if (metric === "roomPressure" && !metricLimits(metric)) { container.textContent = "No passing range configured for room pressure differential."; return; }
+      const yearly = new Map();
+      
+      latestByHoodYear.forEach(record => {
+        const year = record.date.getFullYear();
+        
+        if (!yearly.has(year)) {
+          yearly.set(year, {
+            below: 0,
+            within: 0,
+            above: 0,
+            total: 0
+          });
+        }
+        
+        const stats = yearly.get(year);
+        const value = record[metricField];
+        
+        const status = metricStatus(metric, record);
+        if (status === "unknown") return;
+        stats.total++;
+        
+        if (status === "below") {
+          stats.below++;
+        } else if (status === "above") {
+          stats.above++;
+        } else {
+          stats.within++;
+        }
+      });
+      
+      if (![...yearly.values()].some(s => s.total > 0)) {
+        container.textContent =
+        `No ${metricLabel} measurements match the current filters.`;
+        return;
+      }
+      
+      const percentage = (count, total) =>
+        total ? `${(count / total * 100).toFixed(1)}%` : "—";
+      
+      const years = [...yearly.keys()].filter(year => yearly.get(year).total > 0).sort((a, b) => a - b);
+      
+      container.innerHTML = `
     <p>
       ${escapeHTML(building)} · ${metricLabel} ·
-      Passing range: ${lowerLimit}–${upperLimit}
+      Passing rule: ${metric === "crossDraft" ? `below ${greenBoxRanges.crossDraft.max}% of face velocity` : `${greenBoxRanges[metric].min ?? "no minimum"} to ${greenBoxRanges[metric].max ?? "no maximum"}`}
     </p>
     <div style="overflow-x:auto">
       <table class="yearly-pass-table">
@@ -1925,9 +1913,9 @@ function updateYearlyPassSummary() {
         </thead>
         <tbody>
           ${years.map(year => {
-            const s = yearly.get(year);
-
-            return `
+      const s = yearly.get(year);
+      
+      return `
               <tr>
                 <td>${year}</td>
                 <td>${s.total}</td>
@@ -1945,26 +1933,26 @@ function updateYearlyPassSummary() {
                 </td>
               </tr>
             `;
-          }).join("")}
+    }).join("")}
         </tbody>
       </table>
     </div>
   `;
-}
-
-
-/* ---------------------------------------------------------
-   Export
-   --------------------------------------------------------- */
-
-// Calculate statistics for one hood and one measurement.
-function exportMetricStats(records, metric) {
-  const valid = records
+  }
+  
+  
+  /* ---------------------------------------------------------
+  Export
+  --------------------------------------------------------- */
+  
+  // Calculate statistics for one hood and one measurement.
+  function exportMetricStats(records, metric) {
+    const valid = records
     .filter(r => Number.isFinite(r[metric]))
     .sort((a, b) =>
       a.date - b.date || a.rowNumber - b.rowNumber
-    );
-
+  );
+  
   if (!valid.length) {
     return {
       mean: "",
@@ -1974,54 +1962,54 @@ function exportMetricStats(records, metric) {
       yearComparison: ""
     };
   }
-
+  
   const latest = valid[valid.length - 1];
-
+  
   // Historical baseline: every valid inspection except
   // the latest, matching Performance Analysis.
   const history = valid.slice(0, -1);
-
+  
   const mean = history.length
-    ? history.reduce(
-        (sum, r) => sum + r[metric],
-        0
-      ) / history.length
-    : null;
-
+  ? history.reduce(
+    (sum, r) => sum + r[metric],
+    0
+  ) / history.length
+  : null;
+  
   // Historical sample standard deviation (n - 1).
   const stdDev = history.length >= 2
-    ? Math.sqrt(
-        history.reduce(
-          (sum, r) => sum + (r[metric] - mean) ** 2,
-          0
-        ) / (history.length - 1)
-      )
-    : null;
-
+  ? Math.sqrt(
+    history.reduce(
+      (sum, r) => sum + (r[metric] - mean) ** 2,
+      0
+    ) / (history.length - 1)
+  )
+  : null;
+  
   const deviation = mean !== null
-    ? latest[metric] - mean
-    : null;
-
+  ? latest[metric] - mean
+  : null;
+  
   // Keep the latest valid measurement in each year.
   const latestByYear = new Map();
-
+  
   valid.forEach(record => {
     latestByYear.set(
       record.date.getFullYear(),
       record
     );
   });
-
+  
   const years = [...latestByYear.keys()]
-    .sort((a, b) => b - a);
-
+  .sort((a, b) => b - a);
+  
   // Compare the most recent year with the preceding
   // available year, not two tests in the same year.
   const yearComparison = years.length >= 2
-    ? latestByYear.get(years[0])[metric] -
-      latestByYear.get(years[1])[metric]
-    : "";
-
+  ? latestByYear.get(years[0])[metric] -
+  latestByYear.get(years[1])[metric]
+  : "";
+  
   return {
     mean: mean ?? "",
     stdDev: stdDev ?? "",
@@ -2036,118 +2024,118 @@ exportBtn.addEventListener("click", () => {
   if (!summary.length) {
     return;
   }
-
+  
   // Group currently filtered inspections by hood.
   const grouped = new Map();
-
+  
   filteredRecords.forEach(record => {
     if (!grouped.has(record.hoodKey)) {
       grouped.set(record.hoodKey, []);
     }
-
+    
     grouped.get(record.hoodKey).push(record);
   });
-
+  
   const exportRows = summary.map(row => {
     const records = (grouped.get(row.hoodKey) || [])
-      .slice()
-      .sort((a, b) =>
-        a.date - b.date || a.rowNumber - b.rowNumber
-      );
-
-    const ach = exportMetricStats(records, "ach");
-    const velocity = exportMetricStats(
-      records,
-      "faceVelocity"
-    );
-    const cov = exportMetricStats(records, "cov");
-
-    // Use the latest nonblank metadata for this hood.
-    const latestMetadata = field => {
-      const record = [...records].reverse().find(
-        r => r[field] !== null &&
-             r[field] !== undefined &&
-             r[field] !== ""
-      );
-
-      return record ? record[field] : "";
-    };
-
-    return {
-      // 1-5: Identification
-      "Hood ID": row.hoodKey,
-      "Building ID": row.building,
-      "Lab ID": row.lab,
-      "First Test Date": dateKey(row.firstInspection),
-      "Latest Test Date": dateKey(row.latestInspection),
-
-      // 6-9: ACH
-      "Average ACH": ach.mean,
-      "Stnd of ACH": ach.stdDev,
-      "Latest ACH": ach.latest,
-      "Mean vs Latest ACH":
-        ach.deviation,
-
-      // 10-13: Face velocity
-      "Avg Face Vel.": velocity.mean,
-      "Stnd of Face Vel.":
-        velocity.stdDev,
-      "Latest Face Vel.": velocity.latest,
-      "Mean vs Latest Face Vel.":
-        velocity.deviation,
-
-      // 14-17: COV
-      "Average COV": cov.mean,
-      "Stnd of COV": cov.stdDev,
-      "Latest COV": cov.latest,
-      "Mean vs Latest COV":
-        cov.deviation,
-
-      // 18-20: Latest year versus previous available year
-      "Current ACH vs Previous ACH":
-        ach.yearComparison,
-      "Current Face Vel. vs Previous Face Vel.":
-        velocity.yearComparison,
-      "Current COV vs Previous COV":
-        cov.yearComparison,
-
-      // 21-22: Uploaded metadata
-      "Exhaust Type": latestMetadata("exhaustType"),
-      "Total Area": latestMetadata("totalArea")
-    };
-  });
-
-  // Generate CSV using SheetJS.
-  const worksheet = XLSX.utils.json_to_sheet(exportRows);
-  const csv = XLSX.utils.sheet_to_csv(worksheet);
-
-  const blob = new Blob(
-    [csv],
-    { type: "text/csv;charset=utf-8;" }
+    .slice()
+    .sort((a, b) =>
+      a.date - b.date || a.rowNumber - b.rowNumber
   );
+  
+  const ach = exportMetricStats(records, "ach");
+  const velocity = exportMetricStats(
+    records,
+    "faceVelocity"
+  );
+  const cov = exportMetricStats(records, "cov");
+  
+  // Use the latest nonblank metadata for this hood.
+  const latestMetadata = field => {
+    const record = [...records].reverse().find(
+      r => r[field] !== null &&
+      r[field] !== undefined &&
+      r[field] !== ""
+    );
+    
+    return record ? record[field] : "";
+  };
+  
+  return {
+    // 1-5: Identification
+    "Hood ID": row.hoodKey,
+    "Building ID": row.building,
+    "Lab ID": row.lab,
+    "First Test Date": dateKey(row.firstInspection),
+    "Latest Test Date": dateKey(row.latestInspection),
+    
+    // 6-9: ACH
+    "Average ACH": ach.mean,
+    "Stnd of ACH": ach.stdDev,
+    "Latest ACH": ach.latest,
+    "Mean vs Latest ACH":
+    ach.deviation,
+    
+    // 10-13: Face velocity
+    "Avg Face Vel.": velocity.mean,
+    "Stnd of Face Vel.":
+    velocity.stdDev,
+    "Latest Face Vel.": velocity.latest,
+    "Mean vs Latest Face Vel.":
+    velocity.deviation,
+    
+    // 14-17: COV
+    "Average COV": cov.mean,
+    "Stnd of COV": cov.stdDev,
+    "Latest COV": cov.latest,
+    "Mean vs Latest COV":
+    cov.deviation,
+    
+    // 18-20: Latest year versus previous available year
+    "Current ACH vs Previous ACH":
+    ach.yearComparison,
+    "Current Face Vel. vs Previous Face Vel.":
+    velocity.yearComparison,
+    "Current COV vs Previous COV":
+    cov.yearComparison,
+    
+    // 21-22: Uploaded metadata
+    "Exhaust Type": latestMetadata("exhaustType"),
+    "Total Area": latestMetadata("totalArea")
+  };
+});
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
+// Generate CSV using SheetJS.
+const worksheet = XLSX.utils.json_to_sheet(exportRows);
+const csv = XLSX.utils.sheet_to_csv(worksheet);
 
-  link.href = url;
-  link.download =
-    `hoodwatch-filtered-${dateKey(new Date())}.csv`;
+const blob = new Blob(
+  [csv],
+  { type: "text/csv;charset=utf-8;" }
+);
 
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+const url = URL.createObjectURL(blob);
+const link = document.createElement("a");
 
-  URL.revokeObjectURL(url);
+link.href = url;
+link.download =
+`hoodwatch-filtered-${dateKey(new Date())}.csv`;
+
+document.body.appendChild(link);
+link.click();
+link.remove();
+
+URL.revokeObjectURL(url);
 });
 
 /* ---------------------------------------------------------
-   Event listeners
-   --------------------------------------------------------- */
+Event listeners
+--------------------------------------------------------- */
 
 buildingFilter.addEventListener("change", () => {
-
+  
   updateLabOptions();
-
+  
   applyFilters();
 });
 
@@ -2158,23 +2146,26 @@ labFilter.addEventListener(
 );
 
 document.getElementById("updateGreenBox").onclick = () => {
-    const metric = heatmapMetric.value || "ach";
-
-    const y0 = Number(document.getElementById("greenY0").value);
-    const y1 = Number(document.getElementById("greenY1").value);
-
-    // Remember the user's range for this metric
-    greenBoxRanges[metric].min = y0;
-    greenBoxRanges[metric].max = y1;
-
-    updateKPIs();
-    updateTrendChart();
-    updateFaceVelocityChart();
-    updateHeatmapChart();
-    updateYearlyPassSummary();
-    updateWorstPerformers();
-    updateAnalysis();
-    updateBuildingComparison(); 
+  const metric = heatmapMetric.value || "ach";
+  
+  const read = id => { const v = document.getElementById(id).value.trim(); return v === "" ? null : Number(v); };
+  const y0 = metric === "crossDraft" ? null : read("greenY0");
+  const y1 = read("greenY1");
+  if ((y0 !== null && !Number.isFinite(y0)) || (y1 !== null && !Number.isFinite(y1)) || (y0 !== null && y1 !== null && y0 > y1) || (["ach","faceVelocity"].includes(metric) && (y0 === null || y1 === null)) || (metric === "crossDraft" && (y1 === null || y1 < 0))) { showError("Enter valid passing limits."); return; }
+  clearError();
+  
+  // Remember the user's range for this metric
+  greenBoxRanges[metric].min = y0;
+  greenBoxRanges[metric].max = y1;
+  
+  updateKPIs();
+  updateTrendChart();
+  updateFaceVelocityChart();
+  updateHeatmapChart();
+  updateYearlyPassSummary();
+  updateWorstPerformers();
+  updateAnalysis();
+  updateBuildingComparison(); 
 };
 
 
@@ -2190,71 +2181,71 @@ endDate.addEventListener(
 );
 
 hoodFilter.addEventListener("change", () => {
-    selectedHoodKey = hoodFilter.value;
-     updateTrendChart();
-     updateFaceVelocityChart();
-     updateHeatmapChart();
-  }
+  selectedHoodKey = hoodFilter.value;
+  updateTrendChart();
+  updateFaceVelocityChart();
+  updateHeatmapChart();
+}
 );
 
 const resultsTable = resultsBody.closest("table");
 
 resultsTable.querySelectorAll("thead th[data-sort]")
-  .forEach(header => {
-
-    header.addEventListener("click", () => {
-
-      const column = header.dataset.sort;
-
-      if (sortColumn === column) {
-        sortDirection =
-          sortDirection === "asc" ? "desc" : "asc";
-      } else {
-        sortColumn = column;
-        sortDirection = "asc";
-      }
-
-      updateTable();
-
-      // Update sorting indicators.
-      resultsTable.querySelectorAll("th[data-sort]")
-        .forEach(th => {
-          th.classList.remove("sort-asc", "sort-desc");
-        });
-
-      header.classList.add(
-        sortDirection === "asc" ? "sort-asc" : "sort-desc"
-      );
+.forEach(header => {
+  
+  header.addEventListener("click", () => {
+    
+    const column = header.dataset.sort;
+    
+    if (sortColumn === column) {
+      sortDirection =
+      sortDirection === "asc" ? "desc" : "asc";
+    } else {
+      sortColumn = column;
+      sortDirection = "asc";
+    }
+    
+    updateTable();
+    
+    // Update sorting indicators.
+    resultsTable.querySelectorAll("th[data-sort]")
+    .forEach(th => {
+      th.classList.remove("sort-asc", "sort-desc");
     });
+    
+    header.classList.add(
+      sortDirection === "asc" ? "sort-asc" : "sort-desc"
+    );
   });
+});
 
 resetFiltersBtn.addEventListener(
   "click",
   () => {
-
+    
     if (!allRecords.length) {
       return;
     }
-
+    
     buildingFilter.value = "";
-
+    
     updateLabOptions();
-
+    
     labFilter.value = "";
-
+    
     const dates = allRecords
-      .map(record => record.date)
-      .sort((a, b) => a - b);
-
+    .map(record => record.date)
+    .sort((a, b) => a - b);
+    
     startDate.value =
-      dateKey(dates[0]);
-
+    dateKey(dates[0]);
+    
     endDate.value =
-      dateKey(dates[dates.length - 1]);
-
+    dateKey(dates[dates.length - 1]);
+    
     selectedHoodKey = "";
     hoodFilter.value = "";
-
+    
     applyFilters();
   }
 );
@@ -2267,56 +2258,57 @@ clearBtn.addEventListener(
 
 
 /* ---------------------------------------------------------
-   Clear
-   --------------------------------------------------------- */
+Clear
+--------------------------------------------------------- */
 
 function clearData() {
-
-   document.getElementById("yearlyPassContent").textContent =
+  
+  document.getElementById("yearlyPassContent").textContent =
   "Select a building to view yearly results.";
-
+  
   heatmapMetric.value = "ach";
-   heatmapMetric.disabled = true;
-   heatmapTitle.textContent =
-     "ACH by Hood and Inspection Period";
-   
+  setGreenBoxDefaults();
+  heatmapMetric.disabled = true;
+  heatmapTitle.textContent =
+  "ACH by Hood and Inspection Period";
+  
   allRecords = [];
   filteredRecords = [];
   summary = [];
   selectedHoodKey = "";
-
+  
   fileInput.value = "";
-
+  
   fileStatus.textContent =
-    "No file loaded";
-
+  "No file loaded";
+  
   recordInfo.textContent =
-    "Upload your inspection history to begin.";
-
+  "Upload your inspection history to begin.";
+  
   clearBtn.disabled = true;
   exportBtn.disabled = true;
   resetFiltersBtn.disabled = true;
-
+  
   enableControls(false);
-
+  
   buildingFilter.innerHTML =
-    `<option value="">All buildings</option>`;
-
+  `<option value="">All buildings</option>`;
+  
   labFilter.innerHTML =
-    `<option value="">All labs</option>`;
-
+  `<option value="">All labs</option>`;
+  
   hoodFilter.innerHTML =
-    `<option value="">Select a hood</option>`;
-
+  `<option value="">Select a hood</option>`;
+  
   kpiHoods.textContent = "—";
   kpiFlagged.textContent = "—";
   kpiBuildings.textContent = "—";
   kpiLabs.textContent = "—";
   kpiVAVFailing.textContent = "—";
   kpiAFVFailing.textContent = "—";
-   
+  
   tableCount.textContent = "";
-
+  
   resultsBody.innerHTML = `
     <tr>
       <td colspan="7" class="empty-cell">
@@ -2324,36 +2316,36 @@ function clearData() {
       </td>
     </tr>
   `;
-
-
+  
+  
   Plotly.react(
     trendChart,
     [],
     baseChartLayout("Select a hood to view ACH history"),
     plotConfig()
   );
-
+  
   Plotly.react(
     rankingChart,
     [],
     baseChartLayout("Select a hood to view Face Velocity History"),
     plotConfig()
   );
-
+  
   Plotly.react(
     heatmapChart,
     [],
     baseChartLayout("Building and lab heatmap"),
     plotConfig()
   );
-
+  
   clearError();
 }
 
 
 /* ---------------------------------------------------------
-   Controls
-   --------------------------------------------------------- */
+Controls
+--------------------------------------------------------- */
 
 function enableControls(enabled) {
   buildingFilter.disabled = false;
@@ -2361,7 +2353,7 @@ function enableControls(enabled) {
   startDate.disabled = false;
   endDate.disabled = false;
   hoodFilter.disabled = false;
-
+  
   heatmapMetric.disabled = !enabled;
   clearBtn.disabled = !enabled;
   exportBtn.disabled = !enabled;
@@ -2370,11 +2362,11 @@ function enableControls(enabled) {
 
 
 /* ---------------------------------------------------------
-   Plotly helpers
-   --------------------------------------------------------- */
+Plotly helpers
+--------------------------------------------------------- */
 
 function baseChartLayout(title) {
-
+  
   return {
     title: {
       text: title,
@@ -2382,24 +2374,24 @@ function baseChartLayout(title) {
         size: 15
       }
     },
-
+    
     margin: {
       l: 70,
       r: 30,
       t: 55,
       b: 60
     },
-
+    
     paper_bgcolor: "rgba(0,0,0,0)",
-
+    
     plot_bgcolor: "rgba(0,0,0,0)",
-
+    
     font: {
       family:
-        "Inter, system-ui, -apple-system, BlinkMacSystemFont, " +
-        "\"Segoe UI\", sans-serif"
+      "Inter, system-ui, -apple-system, BlinkMacSystemFont, " +
+      "\"Segoe UI\", sans-serif"
     },
-
+    
     hoverlabel: {
       align: "left"
     }
@@ -2408,11 +2400,11 @@ function baseChartLayout(title) {
 
 
 function plotConfig() {
-
+  
   return {
     responsive: true,
     displaylogo: false,
-
+    
     modeBarButtonsToRemove: [
       "lasso2d",
       "select2d",
@@ -2423,8 +2415,8 @@ function plotConfig() {
 
 
 /* ---------------------------------------------------------
-   General helpers
-   --------------------------------------------------------- */
+General helpers
+--------------------------------------------------------- */
 
 function unique(values) {
   return [...new Set(values)];
@@ -2432,7 +2424,7 @@ function unique(values) {
 
 
 function naturalSort(a, b) {
-
+  
   return String(a).localeCompare(
     String(b),
     undefined,
@@ -2445,25 +2437,25 @@ function naturalSort(a, b) {
 
 
 function showError(message) {
-
+  
   errorMessage.textContent = message;
   errorMessage.hidden = false;
-
+  
   fileStatus.textContent =
-    "Error loading file";
+  "Error loading file";
 }
 
 
 function clearError() {
-
+  
   errorMessage.textContent = "";
   errorMessage.hidden = true;
 }
 
 
 /* ---------------------------------------------------------
-   Initial chart state
-   --------------------------------------------------------- */
+Initial chart state
+--------------------------------------------------------- */
 
 Plotly.newPlot(
   trendChart,
@@ -2489,10 +2481,12 @@ Plotly.newPlot(
 );
 
 /* ---------------------------------------------------------
-   Tabs, worst performers, and performance analysis
-   --------------------------------------------------------- */
+Tabs, worst performers, and performance analysis
+--------------------------------------------------------- */
 const analysisMetric = document.getElementById("analysisMetric");
 const analysisHood = document.getElementById("analysisHood");
+const analysisBuilding = document.getElementById("analysisBuilding");
+const analysisLab = document.getElementById("analysisLab");
 let activeTab = "summary";
 let analysisSortColumn = "pct";
 let analysisSortDirection = "asc";
@@ -2514,65 +2508,65 @@ document.querySelectorAll(".dashboard-tab").forEach(button => {
       requestAnimationFrame(() => {
         [trendChart, rankingChart, document.getElementById("analysisHistoryChart"),
           document.getElementById("analysisFleetChart")].forEach(chart => {
-          if (chart && chart.data) Plotly.Plots.resize(chart);
+            if (chart && chart.data) Plotly.Plots.resize(chart);
+          });
         });
-      });
-    } else {
-      requestAnimationFrame(() => {
-        if (heatmapChart.data) Plotly.Plots.resize(heatmapChart);
-      });
-    }
+      } else {
+        requestAnimationFrame(() => {
+          if (heatmapChart.data) Plotly.Plots.resize(heatmapChart);
+        });
+      }
+    });
   });
-});
-
-// Keep the ACH, face velocity, and performance analysis selections synchronized.
-function selectHoodAndShowHistory(hoodKey) {
-  selectedHoodKey = hoodKey;
-  hoodFilter.value = hoodKey;
-  analysisHood.value = hoodKey;
-  document.querySelector('[data-tab="history"]').click();
-  document.querySelector(".analysis-panel").open = true;
-  updateTrendChart();
-  updateFaceVelocityChart();
-  updateAnalysis();
-  requestAnimationFrame(() => {
-    document.querySelector(".analysis-panel").scrollIntoView({behavior: "smooth", block: "start"});
-  });
-}
-
-function updateWorstPerformers() {
-  const { min, max } = greenBoxRanges.faceVelocity;
-  const velocity = summary
+  
+  // Keep the ACH, face velocity, and performance analysis selections synchronized.
+  function selectHoodAndShowHistory(hoodKey) {
+    selectedHoodKey = hoodKey;
+    hoodFilter.value = hoodKey;
+    analysisHood.value = hoodKey;
+    document.querySelector('[data-tab="history"]').click();
+    document.querySelector(".analysis-panel").open = true;
+    updateTrendChart();
+    updateFaceVelocityChart();
+    updateAnalysis();
+    requestAnimationFrame(() => {
+      document.querySelector(".analysis-panel").scrollIntoView({behavior: "smooth", block: "start"});
+    });
+  }
+  
+  function updateWorstPerformers() {
+    const { min, max } = greenBoxRanges.faceVelocity;
+    const velocity = summary
     .filter(row => Number.isFinite(row.latestFaceVelocity))
     .map(row => ({
       ...row,
       velocityGroup: row.latestFaceVelocity < min ? 0 :
-        row.latestFaceVelocity > max ? 1 : 2
+      row.latestFaceVelocity > max ? 1 : 2
     }))
     .sort((a, b) => {
       if (a.velocityGroup !== b.velocityGroup) return a.velocityGroup - b.velocityGroup;
       const difference = a.velocityGroup === 1
-        ? b.latestFaceVelocity - a.latestFaceVelocity
-        : a.latestFaceVelocity - b.latestFaceVelocity;
+      ? b.latestFaceVelocity - a.latestFaceVelocity
+      : a.latestFaceVelocity - b.latestFaceVelocity;
       return difference || naturalSort(a.hoodKey, b.hoodKey);
     });
-
-  // Use the latest inspection containing a valid COV for each hood.
-  const covByHood = new Map();
-  [...filteredRecords]
+    
+    // Use the latest inspection containing a valid COV for each hood.
+    const covByHood = new Map();
+    [...filteredRecords]
     .sort((a, b) => a.date - b.date || a.rowNumber - b.rowNumber)
     .forEach(row => {
       if (Number.isFinite(row.cov)) covByHood.set(row.hoodKey, row);
     });
-  const cov = [...covByHood.values()]
+    const cov = [...covByHood.values()]
     .sort((a, b) => b.cov - a.cov || naturalSort(a.hoodKey, b.hoodKey));
-
-  function render(id, rows, field, digits, unit, colored = false) {
-    document.getElementById(id).innerHTML = rows.length ? rows.map(row => {
-      const groupClass = colored
+    
+    function render(id, rows, field, digits, unit, colored = false) {
+      document.getElementById(id).innerHTML = rows.length ? rows.map(row => {
+        const groupClass = colored
         ? ["velocity-low", "velocity-high", "velocity-good"][row.velocityGroup]
         : "";
-      return `
+        return `
         <button type="button" class="worst-row ${groupClass}" data-hood="${escapeHTML(row.hoodKey)}">
           <span>
             <strong>${escapeHTML(row.hood)}</strong>
@@ -2580,178 +2574,186 @@ function updateWorstPerformers() {
           </span>
           <span class="worst-value">${formatNumber(row[field], digits)} ${unit}</span>
         </button>`;
-    }).join("") : '<p class="muted">No matching measurements.</p>';
-
-    document.querySelectorAll(`#${id} .worst-row`).forEach(button => {
-      button.addEventListener("click", () => {
-        selectHoodAndShowHistory(button.dataset.hood);
+      }).join("") : '<p class="muted">No matching measurements.</p>';
+      
+      document.querySelectorAll(`#${id} .worst-row`).forEach(button => {
+        button.addEventListener("click", () => {
+          selectHoodAndShowHistory(button.dataset.hood);
+        });
       });
-    });
+    }
+    
+    render("worstVelocity", velocity, "latestFaceVelocity", 1, "fpm", true);
+    render("worstCOV", cov, "cov", 1, "%");
   }
-
-  render("worstVelocity", velocity, "latestFaceVelocity", 1, "fpm", true);
-  render("worstCOV", cov, "cov", 1, "%");
-}
-
-function getAnalysisRows() {
-  const metric = analysisMetric.value;
-  const grouped = new Map();
-  [...filteredRecords].sort((a,b) => a.date - b.date || a.rowNumber - b.rowNumber)
+  
+  function getAnalysisRows() {
+    const metric = analysisMetric.value;
+    const grouped = new Map();
+    [...filteredRecords].sort((a,b) => a.date - b.date || a.rowNumber - b.rowNumber)
     .forEach(record => {
       if (!Number.isFinite(record[metric])) return;
       if (!grouped.has(record.hoodKey)) grouped.set(record.hoodKey, []);
       grouped.get(record.hoodKey).push(record);
     });
-  return [...grouped].map(([key, records]) => {
-    const latest = records[records.length - 1];
-    const previous = records.slice(0, -1);
-    const mean = previous.length ? previous.reduce((sum,r) => sum + r[metric],0) / previous.length : null;
-    const value = latest[metric];
-    const deviation = mean !== null ? value - mean : null;
-    const pct = mean !== null && mean !== 0 ? 100 * deviation / Math.abs(mean) : null;
-    const sampleStdDev = previous.length >= 2 ? Math.sqrt(
-      previous.reduce((sum,r) => sum + (r[metric] - mean) ** 2,0) / (previous.length - 1)
-    ) : null;
-    return {key, latest, records, mean, value, deviation, pct, sampleStdDev};
-  });
-}
-
-
-function updateAnalysis() {
-  const metric = analysisMetric.value;
-  const rows = getAnalysisRows();
-  const old = analysisHood.value || selectedHoodKey;
-
-  // ---------------------------------------------------------
-  // Hood Selection
-  // ---------------------------------------------------------
-
-  analysisHood.innerHTML =
-    '<option value="">Select a hood</option>' +
-    rows
-      .slice()
-      .sort((a, b) => naturalSort(a.key, b.key))
-      .map(r =>
-        `<option value="${escapeHTML(r.key)}">${escapeHTML(r.key)}</option>`
-      )
-      .join("");
-
-  if (rows.some(r => r.key === old)) {
-    analysisHood.value = old;
+    return [...grouped].map(([key, records]) => {
+      const latest = records[records.length - 1];
+      const previous = records.slice(0, -1);
+      const mean = previous.length ? previous.reduce((sum,r) => sum + r[metric],0) / previous.length : null;
+      const value = latest[metric];
+      const deviation = mean !== null ? value - mean : null;
+      const pct = mean !== null && mean !== 0 ? 100 * deviation / Math.abs(mean) : null;
+      const sampleStdDev = previous.length >= 2 ? Math.sqrt(
+        previous.reduce((sum,r) => sum + (r[metric] - mean) ** 2,0) / (previous.length - 1)
+      ) : null;
+      return {key, latest, records, mean, value, deviation, pct, sampleStdDev};
+    });
   }
-
-  const current = rows.find(r => r.key === analysisHood.value);
-
-  // ---------------------------------------------------------
-  // Measurement Formatting
-  // ---------------------------------------------------------
-
-  const unit =
-    metric === "ach"
-      ? "ACH"
-      : metric === "faceVelocity"
-        ? "fpm"
-        : "%";
-
-  const fmt = value =>
-    Number.isFinite(value)
-      ? `${formatNumber(value, 2)} ${unit}`
-      : "—";
-
-  // ---------------------------------------------------------
-  // Performance Analysis KPIs
-  // ---------------------------------------------------------
-
-  document.getElementById("analysisLatest").textContent =
+  
+  function syncAnalysisFilters() {
+    analysisBuilding.innerHTML = buildingFilter.innerHTML;
+    analysisBuilding.value = buildingFilter.value;
+    
+    analysisLab.innerHTML = labFilter.innerHTML;
+    analysisLab.value = labFilter.value;
+  }
+  
+  function updateAnalysis() {
+    syncAnalysisFilters();
+    
+    const metric = analysisMetric.value;
+    const rows = getAnalysisRows();
+    const old = analysisHood.value || selectedHoodKey;
+    
+    // ---------------------------------------------------------
+    // Hood Selection
+    // ---------------------------------------------------------
+    
+    const hoodKeys = [...new Set(
+      filteredRecords.map(record => record.hoodKey)
+    )].sort(naturalSort);
+    
+    analysisHood.innerHTML =
+    '<option value="">Select a hood</option>' +
+    hoodKeys.map(key =>
+      `<option value="${escapeHTML(key)}">
+      ${escapeHTML(key)}
+    </option>`
+    ).join("");
+    
+    if (hoodKeys.includes(old)) {
+      analysisHood.value = old;
+    }
+    
+    const current = rows.find(r => r.key === analysisHood.value);
+    
+    // ---------------------------------------------------------
+    // Measurement Formatting
+    // ---------------------------------------------------------
+    
+    const unit = metricUnits[metric];
+    
+    const fmt = value =>
+      Number.isFinite(value)
+    ? `${formatNumber(value, metric === "roomPressure" ? 4 : 2)} ${unit}`.trim()
+    : "—";
+    
+    // ---------------------------------------------------------
+    // Performance Analysis KPIs
+    // ---------------------------------------------------------
+    
+    document.getElementById("analysisLatest").textContent =
     current ? fmt(current.value) : "—";
-
-  document.getElementById("analysisMean").textContent =
+    
+    document.getElementById("analysisMean").textContent =
     current ? fmt(current.mean) : "—";
-
-  document.getElementById("analysisDeviation").textContent =
+    
+    document.getElementById("analysisDeviation").textContent =
     current && Number.isFinite(current.pct)
-      ? `${current.pct > 0 ? "+" : ""}${formatNumber(current.pct, 1)}% (${fmt(current.deviation)})`
-      : "—";
-
-  document.getElementById("analysisStdDev").textContent =
+    ? `${current.pct > 0 ? "+" : ""}${formatNumber(current.pct, 1)}% (${fmt(current.deviation)})`
+    : "—";
+    
+    document.getElementById("analysisStdDev").textContent =
     current ? fmt(current.sampleStdDev) : "—";
-
-  // Rating belongs to the latest inspection for this hood,
-  // independent of which numeric metric is selected.
-  const latestInspection = current
+    
+    // Rating belongs to the latest inspection for this hood,
+    // independent of which numeric metric is selected.
+    const latestInspection = analysisHood.value
     ? filteredRecords
-        .filter(record => record.hoodKey === current.key)
-        .sort((a, b) => b.date - a.date || b.rowNumber - a.rowNumber)[0]
-    : null;
+    .filter(record => record.hoodKey === analysisHood.value)
+    .sort((a, b) =>
+      b.date - a.date || b.rowNumber - a.rowNumber
+  )[0]
+  : null;
   const ratingElement = document.getElementById("analysisTestRating");
   const rating = latestInspection?.testRating || "";
   ratingElement.textContent = rating || "—";
   ratingElement.classList.toggle("test-rating-pass", rating.toLowerCase() === "pass");
   ratingElement.classList.toggle("test-rating-fail", rating.toLowerCase() === "fail");
-
+  
   document.getElementById("analysisInfo").textContent =
-    current
-      ? `${current.records.length} valid ${unit} measurements; ` +
-        `${Math.max(0, current.records.length - 1)} used for historical mean. ` +
-        `${formatDate(current.latest.date)} is the latest valid test.`
-      : "Select a hood to view its historical statistics.";
-
+  current
+  ? `${current.records.length} valid ${unit} measurements; ` +
+  `${Math.max(0, current.records.length - 1)} used for historical mean. ` +
+  `${formatDate(current.latest.date)} is the latest valid test.`
+  : "Select a hood to view its historical statistics.";
+  
   // ---------------------------------------------------------
   // Sort All Hoods Table
   // ---------------------------------------------------------
-
+  
   const sortedRows = rows.slice().sort((a, b) => {
     const col = analysisSortColumn;
-
+    
     let av =
-      col === "date"
-        ? a.latest.date.getTime()
-        : ["building", "lab", "hood"].includes(col)
-          ? a.latest[col]
-          : a[col];
-
+    col === "date"
+    ? a.latest.date.getTime()
+    : ["building", "lab", "hood"].includes(col)
+    ? a.latest[col]
+    : a[col];
+    
     let bv =
-      col === "date"
-        ? b.latest.date.getTime()
-        : ["building", "lab", "hood"].includes(col)
-          ? b.latest[col]
-          : b[col];
-
+    col === "date"
+    ? b.latest.date.getTime()
+    : ["building", "lab", "hood"].includes(col)
+    ? b.latest[col]
+    : b[col];
+    
     const aMissing =
-      av === null ||
-      av === undefined ||
-      (typeof av === "number" && !Number.isFinite(av));
-
+    av === null ||
+    av === undefined ||
+    (typeof av === "number" && !Number.isFinite(av));
+    
     const bMissing =
-      bv === null ||
-      bv === undefined ||
-      (typeof bv === "number" && !Number.isFinite(bv));
-
+    bv === null ||
+    bv === undefined ||
+    (typeof bv === "number" && !Number.isFinite(bv));
+    
     if (aMissing !== bMissing) {
       return aMissing ? 1 : -1;
     }
-
+    
     let cmp = aMissing
-      ? 0
-      : typeof av === "string"
-        ? naturalSort(av, bv)
-        : av - bv;
-
+    ? 0
+    : typeof av === "string"
+    ? naturalSort(av, bv)
+    : av - bv;
+    
     return (
       (analysisSortDirection === "asc" ? cmp : -cmp) ||
       naturalSort(a.key, b.key)
     );
   });
-
+  
   // ---------------------------------------------------------
   // Populate All Hoods Table
   // ---------------------------------------------------------
-
+  
   document.getElementById("analysisBody").innerHTML =
-    rows.length
-      ? sortedRows
-          .map(
-            r => `
+  rows.length
+  ? sortedRows
+  .map(
+    r => `
               <tr>
                 <td>${escapeHTML(r.latest.building)}</td>
                 <td>${escapeHTML(r.latest.lab)}</td>
@@ -2771,18 +2773,18 @@ function updateAnalysis() {
 
                 <td>
                   ${
-                    Number.isFinite(r.pct)
-                      ? `${r.pct > 0 ? "+" : ""}${formatNumber(r.pct, 1)}%`
-                      : "—"
-                  }
+    Number.isFinite(r.pct)
+    ? `${r.pct > 0 ? "+" : ""}${formatNumber(r.pct, 1)}%`
+    : "—"
+  }
                 </td>
 
                 <td>${formatDate(r.latest.date)}</td>
               </tr>
             `
-          )
-          .join("")
-      : `
+)
+.join("")
+: `
           <tr>
             <td colspan="7" class="empty-cell">
               No measurements match the current filters.
@@ -2790,304 +2792,319 @@ function updateAnalysis() {
           </tr>
         `;
 
-  // ---------------------------------------------------------
-  // Update Table Sorting Indicators
-  // ---------------------------------------------------------
+// ---------------------------------------------------------
+// Update Table Sorting Indicators
+// ---------------------------------------------------------
 
-  document.querySelectorAll("[data-analysis-sort]").forEach(th => {
-    const isSelected =
-      th.dataset.analysisSort === analysisSortColumn;
+document.querySelectorAll("[data-analysis-sort]").forEach(th => {
+  const isSelected =
+  th.dataset.analysisSort === analysisSortColumn;
+  
+  th.classList.toggle(
+    "sort-asc",
+    isSelected && analysisSortDirection === "asc"
+  );
+  
+  th.classList.toggle(
+    "sort-desc",
+    isSelected && analysisSortDirection === "desc"
+  );
+  
+  th.setAttribute(
+    "aria-sort",
+    isSelected
+    ? analysisSortDirection === "asc"
+    ? "ascending"
+    : "descending"
+    : "none"
+  );
+});
 
-    th.classList.toggle(
-      "sort-asc",
-      isSelected && analysisSortDirection === "asc"
-    );
+// ---------------------------------------------------------
+// Hood Selection from All Hoods Table
+// ---------------------------------------------------------
 
-    th.classList.toggle(
-      "sort-desc",
-      isSelected && analysisSortDirection === "desc"
-    );
-
-    th.setAttribute(
-      "aria-sort",
-      isSelected
-        ? analysisSortDirection === "asc"
-          ? "ascending"
-          : "descending"
-        : "none"
-    );
+document.querySelectorAll(".analysis-select").forEach(button => {
+  button.addEventListener("click", () => {
+    analysisHood.value = button.dataset.hood;
+    selectedHoodKey = button.dataset.hood;
+    hoodFilter.value = selectedHoodKey;
+    
+    updateTrendChart();
+    updateFaceVelocityChart();
+    updateAnalysis();
   });
+});
 
-  // ---------------------------------------------------------
-  // Hood Selection from All Hoods Table
-  // ---------------------------------------------------------
+// ---------------------------------------------------------
+// Chart Elements
+// ---------------------------------------------------------
 
-  document.querySelectorAll(".analysis-select").forEach(button => {
-    button.addEventListener("click", () => {
-      analysisHood.value = button.dataset.hood;
-      selectedHoodKey = button.dataset.hood;
-      hoodFilter.value = selectedHoodKey;
+const hist = document.getElementById("analysisHistoryChart");
+const fleet = document.getElementById("analysisFleetChart");
 
-      updateTrendChart();
-      updateFaceVelocityChart();
-      updateAnalysis();
-    });
-  });
+// ---------------------------------------------------------
+// Selected Hood History Chart
+// ---------------------------------------------------------
 
-  // ---------------------------------------------------------
-  // Chart Elements
-  // ---------------------------------------------------------
-
-  const hist = document.getElementById("analysisHistoryChart");
-  const fleet = document.getElementById("analysisFleetChart");
-
-  // ---------------------------------------------------------
-  // Selected Hood History Chart
-  // ---------------------------------------------------------
-
-  const historyTraces = current
-    ? [
-        {
-          type: "scatter",
-          mode: "lines+markers",
-          name: "Measurements",
-          x: current.records.map(r => r.date),
-          y: current.records.map(r => r[metric])
-        }
-      ]
-    : [];
-
-  // Add historical mean reference line.
-  if (current && Number.isFinite(current.mean)) {
-    historyTraces.push({
-      type: "scatter",
-      mode: "lines",
-      name: "Historical mean",
-
-      x: [
-        current.records[0].date,
-        current.latest.date
-      ],
-
-      y: [
-        current.mean,
-        current.mean
-      ],
-
-      line: {
-        dash: "dash",
-        color: "#2864dc"
-      }
-    });
+const historyTraces = current
+? [
+  {
+    type: "scatter",
+    mode: "lines+markers",
+    name: "Measurements",
+    x: current.records.map(r => r.date),
+    y: current.records.map(r => r[metric]),
+    marker: {color: current.records.map(r => ({within:"#22c55e",above:"#ef4444",below:"#ef4444",unknown:"#64748b"})[metricStatus(metric,r)])}
   }
+]
+: [];
 
-  // ---------------------------------------------------------
-  // Green Passing Range
-  // ---------------------------------------------------------
-
-  // Use the same user-configured green ranges as the
-  // original ACH and face velocity trend charts.
-  //
-  // COV has no defined passing range and is not shaded.
-
-  const range =
-    metric === "ach" || metric === "faceVelocity"
-      ? greenBoxRanges[metric]
-      : null;
-
-  const validRange =
-    range &&
-    Number.isFinite(range.min) &&
-    Number.isFinite(range.max) &&
-    range.min < range.max;
-
-  const rangeNote = document.getElementById("analysisRangeNote");
-
-  rangeNote.textContent = validRange
-    ? `Green band: ${formatNumber(range.min, 2)}–${formatNumber(range.max, 2)} ${unit} (configured on Summary).`
-    : metric === "cov"
-      ? "No green band for COV: a passing range has not been defined."
-      : "No valid green range is configured for this measurement.";
-
-  const rangeShapes = validRange
-    ? [
-        {
-          type: "rect",
-
-          xref: "paper",
-          x0: 0,
-          x1: 1,
-
-          yref: "y",
-          y0: range.min,
-          y1: range.max,
-
-          fillcolor: "rgba(34, 197, 94, 0.20)",
-
-          line: {
-            color: "rgba(34, 197, 94, 0.5)",
-            width: 1
-          },
-
-          layer: "below"
-        }
-      ]
-    : [];
-
-  // ---------------------------------------------------------
-  // Render Selected Hood History
-  // ---------------------------------------------------------
-
-  Plotly.react(
-    hist,
-    historyTraces,
-
-    {
-      ...baseChartLayout(
-        current
-          ? `${current.latest.hood} — ${unit} history`
-          : "Select a hood"
-      ),
-
-      xaxis: {
-        title: "Inspection date",
-        type: "date"
-      },
-
-      yaxis: {
-        title: unit
-      },
-
-      shapes: rangeShapes
-    },
-
-    plotConfig()
-  );
-
-  // =========================================================
-  // Fleet Comparison Chart
-  // =========================================================
-
-  const comparison =
-    document.getElementById("fleetComparisonMetric").value;
-
-  // Keep only hoods with valid comparison data.
-  const fleetRows = rows
-    .filter(r => Number.isFinite(r[comparison]))
-    .sort(
-      (a, b) =>
-        a[comparison] - b[comparison] ||
-        naturalSort(a.key, b.key)
-    );
-
-  // Keep the chart scrollable rather than allowing
-  // the surrounding panel to grow indefinitely.
-  const plotHeight = Math.max(
-    360,
-    120 + fleetRows.length * 29
-  );
-
-  // Currently selected hood.
-  const selectedKey =
-    analysisHood.value || selectedHoodKey;
-
-  // ---------------------------------------------------------
-  // Fleet Comparison Colors
-  // ---------------------------------------------------------
-
-  // Change these two values to customize the chart colors.
-
-  const selectedHoodColor = "#8050c8"; // Purple
-  const otherHoodColor = "#d2e1f3";    // Blue
-
-  // ---------------------------------------------------------
-  // Render Fleet Comparison
-  // ---------------------------------------------------------
-
-  Plotly.react(
-    fleet,
-
-    fleetRows.length
-      ? [
-          {
-            type: "bar",
-            orientation: "h",
-
-            // Comparison values.
-            x: fleetRows.map(r => r[comparison]),
-
-            // Building, lab and hood labels.
-            y: fleetRows.map(
-              r =>
-                `${r.latest.building} · ${r.latest.lab} · ${r.latest.hood}`
-            ),
-
-            // Purple for selected hood.
-            // Blue for all other hoods.
-            marker: {
-              color: fleetRows.map(r =>
-                r.key === selectedKey
-                  ? selectedHoodColor
-                  : otherHoodColor
-              )
-            },
-
-            // Hover information.
-            hovertext: fleetRows.map(r => r.key),
-            hoverinfo: "x+text"
-          }
-        ]
-      : [],
-
-    {
-      ...baseChartLayout(
-        {
-          value: "Latest measurement",
-          mean: "Historical mean",
-          pct: "Deviation from historical mean"
-        }[comparison]
-      ),
-
-      height: plotHeight,
-
-      margin: {
-        l: 175,
-        r: 25,
-        t: 55,
-        b: 65
-      },
-
-      xaxis: {
-        title:
-          comparison === "pct"
-            ? "Deviation (%)"
-            : unit
-      },
-
-      yaxis: {
-        automargin: true,
-        autorange: "reversed"
-      }
-    },
-
-    {
-      ...plotConfig(),
-      responsive: false
+// Add historical mean reference line.
+if (current && Number.isFinite(current.mean)) {
+  historyTraces.push({
+    type: "scatter",
+    mode: "lines",
+    name: "Historical mean",
+    
+    x: [
+      current.records[0].date,
+      current.latest.date
+    ],
+    
+    y: [
+      current.mean,
+      current.mean
+    ],
+    
+    line: {
+      dash: "dash",
+      color: "#2864dc"
     }
-  );
+  });
+}
+
+// ---------------------------------------------------------
+// Green Passing Range
+// ---------------------------------------------------------
+
+// Use the same user-configured green ranges as the
+// original ACH and face velocity trend charts.
+//
+// COV has no defined passing range and is not shaded.
+
+const range = metric === "crossDraft" ? null : greenBoxRanges[metric];
+
+const validRange =
+range &&
+Number.isFinite(range.min) &&
+Number.isFinite(range.max) &&
+range.min < range.max;
+
+const rangeNote = document.getElementById("analysisRangeNote");
+
+rangeNote.textContent = validRange
+? `Green band: ${formatNumber(range.min, 2)}–${formatNumber(range.max, 2)} ${unit} (configured on Summary).`
+: metric === "cov"
+? "No green band for COV: a passing range has not been defined."
+: "No valid green range is configured for this measurement.";
+
+if (metric === "crossDraft") {
+  rangeNote.textContent = `Passing: strictly below ${greenBoxRanges.crossDraft.max}% of same-inspection face velocity.`;
+  if (current) historyTraces.push({type:"scatter",mode:"lines+markers",name:"Cross draft limit (exclusive)",x:current.records.map(r=>r.date),y:current.records.map(r=>metricLimits(metric,r)?.max ?? null),line:{dash:"dash",color:"#16794b"}});
+} else if (metric === "monitorVariance") rangeNote.textContent = `Passing: ${greenBoxRanges.monitorVariance.max ?? "no maximum"}% or less.`;
+const rangeShapes = validRange
+? [
+  {
+    type: "rect",
+    
+    xref: "paper",
+    x0: 0,
+    x1: 1,
+    
+    yref: "y",
+    y0: range.min,
+    y1: range.max,
+    
+    fillcolor: "rgba(34, 197, 94, 0.20)",
+    
+    line: {
+      color: "rgba(34, 197, 94, 0.5)",
+      width: 1
+    },
+    
+    layer: "below"
+  }
+]
+: [];
+
+// ---------------------------------------------------------
+// Render Selected Hood History
+// ---------------------------------------------------------
+
+Plotly.react(
+  hist,
+  historyTraces,
+  
+  {
+    ...baseChartLayout(
+      current
+      ? `${current.latest.hood} — ${unit} history`
+      : "Select a hood"
+    ),
+    
+    xaxis: {
+      title: "Inspection date",
+      type: "date"
+    },
+    
+    yaxis: {
+      title: unit
+    },
+    
+    shapes: rangeShapes
+  },
+  
+  plotConfig()
+);
+
+// =========================================================
+// Fleet Comparison Chart
+// =========================================================
+
+const comparison =
+document.getElementById("fleetComparisonMetric").value;
+
+// Keep only hoods with valid comparison data.
+const fleetRows = rows
+.filter(r => Number.isFinite(r[comparison]))
+.sort(
+  (a, b) =>
+    a[comparison] - b[comparison] ||
+  naturalSort(a.key, b.key)
+);
+
+// Keep the chart scrollable rather than allowing
+// the surrounding panel to grow indefinitely.
+const plotHeight = Math.max(
+  360,
+  120 + fleetRows.length * 29
+);
+
+// Currently selected hood.
+const selectedKey =
+analysisHood.value || selectedHoodKey;
+
+// ---------------------------------------------------------
+// Fleet Comparison Colors
+// ---------------------------------------------------------
+
+// Change these two values to customize the chart colors.
+
+const selectedHoodColor = "#8050c8"; // Purple
+const otherHoodColor = "#d2e1f3";    // Blue
+
+// ---------------------------------------------------------
+// Render Fleet Comparison
+// ---------------------------------------------------------
+
+Plotly.react(
+  fleet,
+  
+  fleetRows.length
+  ? [
+    {
+      type: "bar",
+      orientation: "h",
+      
+      // Comparison values.
+      x: fleetRows.map(r => r[comparison]),
+      
+      // Building, lab and hood labels.
+      y: fleetRows.map(
+        r =>
+          `${r.latest.building} · ${r.latest.lab} · ${r.latest.hood}`
+      ),
+      
+      // Purple for selected hood.
+      // Blue for all other hoods.
+      marker: {
+        color: fleetRows.map(r =>
+          r.key === selectedKey
+          ? selectedHoodColor
+          : otherHoodColor
+        )
+      },
+      
+      // Hover information.
+      hovertext: fleetRows.map(r => r.key),
+      hoverinfo: "x+text"
+    }
+  ]
+  : [],
+  
+  {
+    ...baseChartLayout(
+      {
+        value: "Latest measurement",
+        mean: "Historical mean",
+        pct: "Deviation from historical mean"
+      }[comparison]
+    ),
+    
+    height: plotHeight,
+    
+    margin: {
+      l: 175,
+      r: 25,
+      t: 55,
+      b: 65
+    },
+    
+    xaxis: {
+      title:
+      comparison === "pct"
+      ? "Deviation (%)"
+      : unit
+    },
+    
+    yaxis: {
+      automargin: true,
+      autorange: "reversed"
+    }
+  },
+  
+  {
+    ...plotConfig(),
+    responsive: false
+  }
+);
 }
 
 // ===========================================================
 // Performance Analysis Event Listeners
 // ===========================================================
 
+analysisBuilding.addEventListener("change", () => {
+  buildingFilter.value = analysisBuilding.value;
+  
+  updateLabOptions();
+  applyFilters();
+});
+
+analysisLab.addEventListener("change", () => {
+  labFilter.value = analysisLab.value;
+  
+  applyFilters();
+});
+
 // Update analysis when measurement changes.
 analysisMetric.addEventListener("change", updateAnalysis);
 
 // Update fleet chart when comparison metric changes.
 document
-  .getElementById("fleetComparisonMetric")
-  .addEventListener("change", updateAnalysis);
+.getElementById("fleetComparisonMetric")
+.addEventListener("change", updateAnalysis);
 
 // -----------------------------------------------------------
 // All Hoods Table Sorting
@@ -3096,23 +3113,23 @@ document
 document.querySelectorAll("[data-analysis-sort]").forEach(th => {
   th.tabIndex = 0;
   th.setAttribute("role", "button");
-
+  
   const sort = () => {
     if (analysisSortColumn === th.dataset.analysisSort) {
       analysisSortDirection =
-        analysisSortDirection === "asc"
-          ? "desc"
-          : "asc";
+      analysisSortDirection === "asc"
+      ? "desc"
+      : "asc";
     } else {
       analysisSortColumn = th.dataset.analysisSort;
       analysisSortDirection = "asc";
     }
-
+    
     updateAnalysis();
   };
-
+  
   th.addEventListener("click", sort);
-
+  
   th.addEventListener("keydown", event => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -3128,7 +3145,7 @@ document.querySelectorAll("[data-analysis-sort]").forEach(th => {
 analysisHood.addEventListener("change", () => {
   selectedHoodKey = analysisHood.value;
   hoodFilter.value = selectedHoodKey;
-
+  
   updateTrendChart();
   updateFaceVelocityChart();
   updateAnalysis();
@@ -3139,20 +3156,20 @@ analysisHood.addEventListener("change", () => {
 // -----------------------------------------------------------
 
 document
-  .querySelector(".analysis-panel")
-  .addEventListener("toggle", event => {
-    if (event.target.open && activeTab === "history") {
-      requestAnimationFrame(() => {
-        for (const id of [
-          "analysisHistoryChart",
-          "analysisFleetChart"
-        ]) {
-          const chart = document.getElementById(id);
-
-          if (chart.data) {
-            Plotly.Plots.resize(chart);
-          }
+.querySelector(".analysis-panel")
+.addEventListener("toggle", event => {
+  if (event.target.open && activeTab === "history") {
+    requestAnimationFrame(() => {
+      for (const id of [
+        "analysisHistoryChart",
+        "analysisFleetChart"
+      ]) {
+        const chart = document.getElementById(id);
+        
+        if (chart.data) {
+          Plotly.Plots.resize(chart);
         }
-      });
-    }
-  });
+      }
+    });
+  }
+});
