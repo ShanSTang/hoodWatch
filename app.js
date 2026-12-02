@@ -59,13 +59,14 @@ const heatmapTitle = document.getElementById("heatmapTitle");
 
 const greenBoxRanges = {
   ach: { min: 200, max: 400 },
+  cov: { min: 0, max: 20},
   faceVelocity: { min: 80, max: 120 },
   roomPressure: { min: null, max: null },
   crossDraft: { min: 0, max: 50 },
-  monitorVariance: { min: 0, max: 0.10 }
+  monitorVariance: { min: 0, max: 10 }
 };
 
-const metricLabels = {ach: "ACH", faceVelocity: "Face velocity", cov: "VAV Stability", roomPressure: "Room Pressure Differential", crossDraft: "Cross Draft Max", monitorVariance: "Monitor Variance (%)"};
+const metricLabels = {ach: "Sash Closed Flow", faceVelocity: "Face velocity", cov: "VAV Stability", roomPressure: "Room Pressure Differential", crossDraft: "Cross Draft Max", monitorVariance: "Monitor Variance (%)"};
 const metricUnits = {ach: "ACH", faceVelocity: "fpm", cov: "%", roomPressure: "", crossDraft: "fpm", monitorVariance: "%"};
 function metricLimits(metric, record) {
   const range = greenBoxRanges[metric];
@@ -310,6 +311,20 @@ async function processFile(file) {
       raw: true
     });
     
+    const formattedRows = XLSX.utils.sheet_to_json(worksheet, {
+      defval: null,
+      raw: false
+    });
+    
+    // Preserve identifiers as displayed in Excel.
+    rows.forEach((row, index) => {
+      ["Building", "Lab", "Hood"].forEach(column => {
+        if (formattedRows[index]?.[column] != null) {
+          row[column] = String(formattedRows[index][column]).trim();
+        }
+      });
+    });
+    
     if (!rows.length) {
       throw new Error("The selected file contains no data rows.");
     }
@@ -413,7 +428,7 @@ function parseRows(rows) {
     
     const roomPressure = optionalNumber(getOptionalColumn(row, ["Room Pressure Differential"]));
     const crossDraft = optionalNumber(getOptionalColumn(row, ["Cross Draft Max"]));
-    const monitorVariance = optionalNumber(getOptionalColumn(row, ["Monitor Variance"]));
+    const monitorVariance = parsePercentage(getOptionalColumn(row, ["Monitor Variance"]));
     // Read metadata from the original inspection sheet.
     const exhaustType = getOptionalColumn(row, [
       "Exhaust Type",
@@ -647,7 +662,15 @@ function calculateSummary(records) {
     // All inspection records are already chronological.
     const first = hoodRecords[0];
     const latest = hoodRecords[hoodRecords.length - 1];
-    
+    const latestValid = metric => {
+      for (let i = hoodRecords.length - 1; i >= 0; i--) {
+        if (Number.isFinite(hoodRecords[i][metric])) {
+          return hoodRecords[i][metric];
+        }
+      }
+      
+      return null;
+    };
     /*
     * Find all valid ACH measurements.
     */
@@ -747,6 +770,9 @@ function calculateSummary(records) {
       latestACH,
       latestFaceVelocity:
       latestFaceVelocityRecord?.faceVelocity ?? null,
+      latestCrossDraft: latestValid("crossDraft"),
+      latestMonitorVariance: latestValid("monitorVariance"),
+      latestRoomPressure: latestValid("roomPressure"),
       
       // ACH comparison fields retained for existing dashboard logic.
       baselineACH,
@@ -1291,7 +1317,7 @@ function updateBuildingComparison() {
       if (!summary.length) {
         resultsBody.innerHTML = `
       <tr>
-        <td colspan="7" class="empty-cell">
+        <td colspan="10" class="empty-cell">
           No inspection records match the current filters.
         </td>
       </tr>
@@ -1319,12 +1345,12 @@ function updateBuildingComparison() {
           </td>
 
           <td>${formatDate(row.firstTestDate)}</td>
-
           <td>${formatDate(row.lastTestDate)}</td>
-
           <td>${formatNumber(row.latestACH, 1)}</td>
-
-          <td>${formatNumber(row.latestFaceVelocity, 2)}</td>
+          <td>${formatNumber(row.latestFaceVelocity, 0)}</td>
+          <td>${formatNumber(row.latestCrossDraft, 0)}</td>
+          <td>${formatPercent(row.latestMonitorVariance)}</td>
+          <td>${formatNumber(row.latestRoomPressure, 4)}</td>
         </tr>
       `;
         
@@ -1742,7 +1768,7 @@ function updateBuildingComparison() {
         "Lab: %{customdata[1]}<br>" +
         "Inspection date: %{customdata[3]|%b %d, %Y}<br>" +
         `${metricLabel}: %{customdata[4]:${metric === "roomPressure" ? ".4f" : ".2f"}}<br>` +
-        (metric === "crossDraft" ? "Exclusive limit: %{customdata[5]} fpm<br>" : "") +
+        (metric === "crossDraft" ? "Limit based on AFV: %{customdata[5]} fpm<br>" : "") +
         "Period: " + period +
         "<extra></extra>"
       };
@@ -2311,7 +2337,7 @@ function clearData() {
   
   resultsBody.innerHTML = `
     <tr>
-      <td colspan="7" class="empty-cell">
+      <td colspan="10" class="empty-cell">
         Upload a file to view results.
       </td>
     </tr>
@@ -2786,7 +2812,7 @@ document.querySelectorAll(".dashboard-tab").forEach(button => {
 .join("")
 : `
           <tr>
-            <td colspan="7" class="empty-cell">
+            <td colspan="10" class="empty-cell">
               No measurements match the current filters.
             </td>
           </tr>
@@ -2911,7 +2937,7 @@ rangeNote.textContent = validRange
 
 if (metric === "crossDraft") {
   rangeNote.textContent = `Passing: strictly below ${greenBoxRanges.crossDraft.max}% of same-inspection face velocity.`;
-  if (current) historyTraces.push({type:"scatter",mode:"lines+markers",name:"Cross draft limit (exclusive)",x:current.records.map(r=>r.date),y:current.records.map(r=>metricLimits(metric,r)?.max ?? null),line:{dash:"dash",color:"#16794b"}});
+  if (current) historyTraces.push({type:"scatter",mode:"lines+markers",name:"Cross draft limit",x:current.records.map(r=>r.date),y:current.records.map(r=>metricLimits(metric,r)?.max ?? null),line:{dash:"dash",color:"#16794b"}});
 } else if (metric === "monitorVariance") rangeNote.textContent = `Passing: ${greenBoxRanges.monitorVariance.max ?? "no maximum"}% or less.`;
 const rangeShapes = validRange
 ? [
