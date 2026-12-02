@@ -44,6 +44,8 @@ const kpiBuildings = document.getElementById("kpiBuildings");
 const kpiLabs = document.getElementById("kpiLabs");
 const kpiVAVFailing = document.getElementById("kpiVAVFailing");
 
+const kpiAFVFailing = document.getElementById("kpiAFVFailing");
+
 
 const trendChart = document.getElementById("trendChart");
 const rankingChart = document.getElementById("rankingChart");
@@ -878,6 +880,7 @@ function getFaceVelocityDeteriorationStatus(hoodKey) {
 */
 
 function getVAVFailureStatus(row) {
+   const { min, max } = greenBoxRanges.ach;
   if (!Number.isFinite(row.latestACH)) {
     return {
       failing: false,
@@ -885,13 +888,38 @@ function getVAVFailureStatus(row) {
     };
   }
 
-  const failing = row.latestACH < 200 || row.latestACH > 400;
+  const failing = row.latestACH < min || row.latestACH > max;
 
   return {
     failing,
     reason: failing
-      ? "Latest ACH outside the 200–400 range"
+      ? "Latest ACH outside the ${min}–${max} range"
       : "Latest ACH within the acceptable range"
+  };
+}
+
+/*---------------------------------------------------------
+   Get AFV Failure Counts
+   --------------------------------------------------------- */
+
+function getAFVFailureStatus(row) {
+  const { min, max } = greenBoxRanges.faceVelocity;
+
+  if (!Number.isFinite(row.latestFaceVelocity)) {
+    return {
+      failing: false,
+      reason: "No valid latest face velocity measurement"
+    };
+  }
+
+  const failing =
+    row.latestFaceVelocity < min || row.latestFaceVelocity > max;
+
+  return {
+    failing,
+    reason: failing
+      ? `Latest AFV outside the ${min}–${max} range`
+      : "Latest AFV within the acceptable range"
   };
 }
 
@@ -1084,6 +1112,12 @@ function updateKPIs() {
       .map(row => row.hoodKey)
   );
 
+const failingAFVSystems = new Set(
+  summary
+    .filter(row => getAFVFailureStatus(row).failing)
+    .map(row => row.hoodKey)
+);
+
   kpiHoods.textContent =
     monitoredHoods.size.toLocaleString();
 
@@ -1098,6 +1132,9 @@ function updateKPIs() {
 
   kpiVAVFailing.textContent =
     failingVAVSystems.size.toLocaleString();
+
+  kpiAFVFailing.textContent =
+    failingAFVSystems.size.toLocaleString();
 }
 
 
@@ -2276,6 +2313,7 @@ function clearData() {
   kpiBuildings.textContent = "—";
   kpiLabs.textContent = "—";
   kpiVAVFailing.textContent = "—";
+  kpiAFVFailing.textContent = "—";
    
   tableCount.textContent = "";
 
