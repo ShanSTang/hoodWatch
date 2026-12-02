@@ -18,9 +18,15 @@
  <body>
   <main class="container">
    <section class="page-heading">
+  <div class="heading-brand">
+    <img
+      src="logo.png"
+      alt="Organization logo"
+      class="dashboard-logo"
+    />
     <div>
      <p class="eyebrow">
-      FACILITIES · VENTILATION MONITORING
+      Fume Hood Monitoring and Data
      </p>
      <h1>
       Hood Performance Dashboard
@@ -28,6 +34,7 @@
      <p class="muted">
       Track ACH changes, identify deteriorating hoods, and compare performance across buildings and labs.
      </p>
+    </div>
     </div>
     <div class="heading-actions">
      <label class="top-upload" for="fileInput" id="dropZone">
@@ -60,50 +67,6 @@
      Analysis
     </button>
    </nav>
-   <section class="filter-card panel">
-    <div class="section-heading">
-     <div>
-      <h2>
-       Filters
-      </h2>
-      <p class="muted">
-       Select a location and time period. Filters apply to both tabs.
-      </p>
-     </div>
-     <button class="text-button" disabled="" id="resetFiltersBtn">
-      Reset filters
-     </button>
-    </div>
-    <div class="filter-grid">
-     <label>
-      Building
-      <select disabled="" id="buildingFilter">
-       <option value="">
-        All buildings
-       </option>
-      </select>
-     </label>
-     <label>
-      Lab
-      <select disabled="" id="labFilter">
-       <option value="">
-        All labs
-       </option>
-      </select>
-     </label>
-     <label>
-      From date
-      <input disabled="" id="startDate" type="date"/>
-     </label>
-     <label>
-      To date
-      <input disabled="" id="endDate" type="date"/>
-     </label>
-    </div>
-    <p class="filter-note">
-     Inspection comparisons use the selected date range. Historical means use all previous valid measurements in that range, excluding the latest.
-    </p>
-   </section>
    <div class="tab-content active" id="summaryTab">
     <section aria-label="Performance summary" class="kpi-grid">
      <article class="kpi-card panel">
@@ -152,7 +115,7 @@
      </article>
      <article class="kpi-card panel">
       <span class="kpi-label">
-       VAV Systems With Potential to Improve
+       Improvable VAVs
       </span>
       <strong class="danger-text" id="kpiVAVFailing">
        —
@@ -164,7 +127,7 @@
      
      <article class="kpi-card panel">
       <span class="kpi-label">
-       Hoods With AFV Failing
+       Hoods With Failing AFV
       </span>
       <strong class="danger-text" id="kpiAFVFailing">
        —
@@ -206,6 +169,50 @@
       </div>
      </article>
     </section>
+    <section class="filter-card panel">
+    <div class="section-heading">
+     <div>
+      <h2>
+       Filters
+      </h2>
+      <p class="muted">
+       Select a location and time period. Filters apply to both tabs.
+      </p>
+     </div>
+     <button class="text-button" disabled="" id="resetFiltersBtn">
+      Reset filters
+     </button>
+    </div>
+    <div class="filter-grid">
+     <label>
+      Building
+      <select disabled="" id="buildingFilter">
+       <option value="">
+        All buildings
+       </option>
+      </select>
+     </label>
+     <label>
+      Lab
+      <select disabled="" id="labFilter">
+       <option value="">
+        All labs
+       </option>
+      </select>
+     </label>
+     <label>
+      From date
+      <input disabled="" id="startDate" type="date"/>
+     </label>
+     <label>
+      To date
+      <input disabled="" id="endDate" type="date"/>
+     </label>
+    </div>
+    <p class="filter-note">
+     Inspection comparisons use the selected date range. Historical means use all previous valid measurements in that range, excluding the latest.
+    </p>
+   </section>
     <div class="yearly-pass-summary" id="yearlyPassSummary">
      <h3>
       Yearly Fume Hood Passing-Range Summary
@@ -267,8 +274,8 @@
           <th data-building-sort="hoodCount">Hoods</th>
           <th data-building-sort="avgVelocity">Avg. Face Vel. (fpm)</th>
           <th data-building-sort="lowVelocityPct">Hoods w/ low face vel. (%)</th>
-          <th data-building-sort="vavCov">Avg. VAV COV (%)</th>
-          <th data-building-sort="unsatisfactoryAchPct">Unsatisfactory ACH (%)</th>
+          <th data-building-sort="vavCov">Avg VAV Stability (%)</th>
+          <th data-building-sort="unsatisfactoryAchPct">Unsatisfactory Sash Closed Airflow (%)</th>
          </tr>
         </thead>
         <tbody id="buildingComparisonBody">
@@ -328,38 +335,6 @@
       </table>
      </div>
     </section>
-    <section class="rules-card panel">
-     <h2>
-      How deterioration is flagged
-     </h2>
-     <div class="rules-grid">
-      <div>
-       <span class="rule-number">
-        01
-       </span>
-       <strong>
-        Minimum Flow ACH Increased ≥ 100 ACH
-       </strong>
-       <p>
-        ACH at minimum flow increased by 100 air changes per hour or more.
-       </p>
-      </div>
-      <div>
-       <span class="rule-number">
-        02
-       </span>
-       <strong>
-        Crosses the 200–400 range
-       </strong>
-       <p>
-        Baseline is 200–400 inclusive and latest ACH is below 200 or above 400.
-       </p>
-      </div>
-     </div>
-     <p class="muted small">
-      These are user-defined monitoring rules, not a determination of hood safety or regulatory compliance. Verify flagged results against facility procedures.
-     </p>
-    </section>
    </div>
    <div class="tab-content" hidden="" id="historyTab">
     <!-- Legacy chart elements retained, hidden, for compatibility with existing plot updates. -->
@@ -381,7 +356,7 @@
         Performance Analysis
        </strong>
        <small>
-        Historical means, deviation from baseline, comparisons against other hoods, and COV
+        Historical means, deviation from baseline, comparisons against other hoods, and VAV Stability
        </small>
       </span>
       <span class="summary-chevron">
@@ -400,7 +375,7 @@
           Face velocity
          </option>
          <option value="cov">
-          Test COV
+          VAV Stability (%)
          </option>
         </select>
        </label>
@@ -537,9 +512,6 @@
     </details>
    </div>
    <footer>
-    <span>
-     HoodWatch · Browser-based inspection analytics
-    </span>
    </footer>
   </main>
  </body>
