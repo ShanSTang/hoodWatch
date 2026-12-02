@@ -234,12 +234,9 @@
                     <label>
                         Measurement
                         <select aria-label="Select chart measurement" disabled="" id="heatmapMetric">
-                            <option value="ach">
-                                ACH
-                            </option>
-                            <option value="faceVelocity">
-                                Face velocity
-                            </option>
+                            <option value="ach">Sash Closed Flow</option>
+                            <option value="cov">VAV Stability (COV %)</option>
+                            <option value="faceVelocity">Face velocity</option>
                             <option value="roomPressure">Room Pressure Differential</option>
                             <option value="crossDraft">Cross Draft Max</option>
                             <option value="monitorVariance">Monitor Variance</option>
@@ -302,7 +299,7 @@
                     </span>
                 </div>
                 <div class="table-scroll">
-                    <table>
+                    <table id="inspectionTable">
                         <thead>
                             <tr>
                                 <th data-sort="building">
@@ -321,16 +318,26 @@
                                     Latest Test Date
                                 </th>
                                 <th data-sort="latestACH">
-                                    Latest ACH
+                                    Latest Min Flow ACH
                                 </th>
                                 <th data-sort="latestFaceVelocity">
                                     Latest Face Velocity
+                                </th>
+
+                                <th data-sort="latestCrossDraft">
+                                Latest Max Cross Draft
+                                </th>
+                                <th data-sort="latestMonitorVariance">
+                                Latest Monitor Variance
+                                </th>
+                                <th data-sort="latestRoomPressure">
+                                Latest Room DP
                                 </th>
                             </tr>
                         </thead>
                         <tbody id="resultsBody">
                             <tr>
-                                <td class="empty-cell" colspan="7">
+                                <td class="empty-cell" colspan="10">
                                     Upload a file to view results.
                                 </td>
                             </tr>
@@ -517,7 +524,7 @@
                             </thead>
                             <tbody id="analysisBody">
                                 <tr>
-                                    <td class="empty-cell" colspan="7">
+                                    <td class="empty-cell" colspan="10">
                                         Upload data to view results.
                                     </td>
                                 </tr>
