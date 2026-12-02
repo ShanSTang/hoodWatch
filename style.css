@@ -1271,3 +1271,28 @@ th.sort-desc::after {
     overflow-wrap: anywhere;
 }
 
+
+/* Regression analysis */
+/* Compact regression selectors */
+.regression-controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: flex-end;
+    gap: 12px;
+}
+
+.regression-controls label {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.regression-controls select {
+    width: auto;
+    max-width: 100%;
+}
+.regression-years { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:0 0 16px; }
+.regression-years label { display:inline-flex; align-items:center; gap:5px; font-weight:650; }
+#regressionPanel .analysis-kpis { grid-template-columns: 1fr 1fr 2fr; }
+#regressionChart { min-height:480px; }
+@media(max-width:600px) { .regression-controls, #regressionPanel .analysis-kpis { grid-template-columns:1fr; } }
