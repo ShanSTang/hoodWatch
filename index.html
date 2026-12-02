@@ -536,6 +536,23 @@
                     </p>
                 </div>
             </details>
+            <section class="panel chart-panel" id="regressionPanel">
+                <h2>Regression Analysis</h2>
+                <p class="muted small">All valid inspection pairs within the dashboard filters, regardless of passing range or test rating.</p>
+                <div class="analysis-controls regression-controls">
+                    <label>X-axis measurement<select id="regressionX"></select></label>
+                    <label>Y-axis measurement<select id="regressionY"></select></label>
+                    <label>Test rating<select id="regressionRating"><option value="all">All tests</option><option value="pass">Passing tests only</option><option value="fail">Failing tests only</option></select></label>
+                </div>
+                <div class="regression-years" id="regressionYears" aria-label="Inspection years"></div>
+                <div class="analysis-kpis" aria-live="polite">
+                    <div><span>R²</span><strong id="regressionR2">—</strong></div>
+                    <div><span>Observations</span><strong id="regressionN">0</strong></div>
+                    <div><span>Linear equation</span><strong id="regressionEquation">—</strong></div>
+                </div>
+                <div class="chart" id="regressionChart"></div>
+                <p class="muted small" id="regressionNote"></p>
+            </section>
         </div>
         <footer>
         </footer>
