@@ -357,6 +357,7 @@ async function processFiles(files) {
   }
 
   allRecords = combinedRecords;
+  regressionExcludedYears.clear();
 
   initializeFilters();
   setGreenBoxDefaults();
@@ -1015,6 +1016,7 @@ function updateAllVisuals() {
   updateYearlyPassSummary();
   updateWorstPerformers();
   updateAnalysis();
+  updateRegression();
 }
 
 function updateHeatmap() {
@@ -2390,6 +2392,8 @@ function clearData() {
     plotConfig()
   );
   
+  regressionExcludedYears.clear();
+  updateRegression();
   clearError();
 }
 
@@ -2558,7 +2562,7 @@ document.querySelectorAll(".dashboard-tab").forEach(button => {
     if (activeTab === "history") {
       requestAnimationFrame(() => {
         [trendChart, rankingChart, document.getElementById("analysisHistoryChart"),
-          document.getElementById("analysisFleetChart")].forEach(chart => {
+          document.getElementById("analysisFleetChart"), document.getElementById("regressionChart")].forEach(chart => {
             if (chart && chart.data) Plotly.Plots.resize(chart);
           });
         });
@@ -3224,3 +3228,92 @@ document
     });
   }
 });
+
+/* Regression analysis: every valid paired inspection, no green-range filter. */
+const regressionExcludedYears = new Set();
+const regressionX = document.getElementById("regressionX");
+const regressionY = document.getElementById("regressionY");
+const regressionRating = document.getElementById("regressionRating");
+regressionRating.addEventListener("change", updateRegression);
+const regressionChart = document.getElementById("regressionChart");
+const regressionYears = document.getElementById("regressionYears");
+for (const select of [regressionX, regressionY]) {
+  for (const [key, label] of Object.entries(metricLabels)) {
+    select.add(new Option(label, key));
+  }
+  select.addEventListener("change", updateRegression);
+}
+regressionX.value = "crossDraft";
+regressionY.value = "cov";
+
+function fitRegression(points, x, y) {
+  const n = points.length;
+  if (n < 2) return null;
+  const mx = points.reduce((s, r) => s + r[x], 0) / n;
+  const my = points.reduce((s, r) => s + r[y], 0) / n;
+  let xx = 0, yy = 0, xy = 0, lo = Infinity, hi = -Infinity;
+  for (const r of points) {
+    const dx = r[x] - mx, dy = r[y] - my;
+    xx += dx * dx; yy += dy * dy; xy += dx * dy;
+    lo = Math.min(lo, r[x]); hi = Math.max(hi, r[x]);
+  }
+  if (lo === hi || !xx) return null;
+  const slope = xy / xx, intercept = my - slope * mx;
+  return { slope, intercept, lo, hi, r2: yy > 0 ? Math.min(1, Math.max(0, (xy / Math.sqrt(xx) / Math.sqrt(yy)) ** 2)) : null };
+}
+
+function updateRegression() {
+  const x = regressionX.value, y = regressionY.value;
+  const years = [...new Set(filteredRecords.map(r => r.date.getFullYear()))].sort((a,b) => a-b);
+  const allYears = [...new Set(allRecords.map(r => r.date.getFullYear()))].sort((a,b) => a-b);
+  const symbols = ["circle", "square", "diamond", "triangle-up", "cross", "star", "hexagon", "triangle-down", "pentagon", "x", "triangle-left", "triangle-right", "hourglass", "bowtie"];
+  const ratingColors = {pass: "#16834b", fail: "#dc2626", unrated: "#94a3b8"};
+  const ratingColor = r => ratingColors[String(r.testRating ?? "").trim().toLowerCase()] || ratingColors.unrated;
+  regressionYears.replaceChildren();
+  for (const [label, exclude] of [["All years", false], ["None", true]]) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "button button-secondary"; button.textContent = label;
+    button.disabled = !years.length;
+    button.onclick = () => { for (const yr of years) exclude ? regressionExcludedYears.add(yr) : regressionExcludedYears.delete(yr); updateRegression(); };
+    regressionYears.append(button);
+  }
+  for (const year of years) {
+    const label = document.createElement("label"), box = document.createElement("input");
+    box.type = "checkbox"; box.checked = !regressionExcludedYears.has(year);
+    box.onchange = () => { box.checked ? regressionExcludedYears.delete(year) : regressionExcludedYears.add(year); updateRegression(); };
+    label.append(box, String(year)); regressionYears.append(label);
+  }
+  const rating = regressionRating.value;
+  const points = filteredRecords.filter(r =>
+    !regressionExcludedYears.has(r.date.getFullYear()) &&
+    Number.isFinite(r[x]) && Number.isFinite(r[y]) &&
+    (rating === "all" || String(r.testRating ?? "").trim().toLowerCase() === rating)
+  );
+  const axis = key => metricLabels[key] + (metricUnits[key] && !metricLabels[key].includes(`(${metricUnits[key]})`) ? ` (${metricUnits[key]})` : "");
+  const traces = years.filter(yr => !regressionExcludedYears.has(yr)).map(yr => {
+    const rows = points.filter(r => r.date.getFullYear() === yr), i = allYears.indexOf(yr);
+    return {type:"scatter", mode:"markers", name:String(yr), x:rows.map(r=>r[x]), y:rows.map(r=>r[y]),
+      marker:{symbol:symbols[i % symbols.length], color:rows.map(r => ratingColor(r)), size:8, opacity:0.75},
+      customdata:rows.map(r=>[escapeHTML(r.building),escapeHTML(r.lab),escapeHTML(r.hood),dateKey(r.date),escapeHTML(r.testRating || "Not recorded")]),
+      hovertemplate:`Building: %{customdata[0]}<br>Lab: %{customdata[1]}<br>Hood: %{customdata[2]}<br>Date: %{customdata[3]}<br>Test rating: %{customdata[4]}<br>${axis(x)}: %{x:.6g}<br>${axis(y)}: %{y:.6g}<extra>${yr}</extra>`};
+  }).filter(t=>t.x.length);
+  // Neutral year legend entries; actual points retain their rating colors.
+  for (const trace of traces) trace.showlegend = false;
+  for (const yr of years.filter(yr => points.some(r => r.date.getFullYear() === yr))) {
+    traces.push({type:"scatter", mode:"markers", name:String(yr), x:[null], y:[null], marker:{symbol:symbols[allYears.indexOf(yr) % symbols.length], color:"#64748b", size:8}, hoverinfo:"skip"});
+  }
+  for (const [key, label] of [["pass", "Pass"], ["fail", "Fail"], ["unrated", "Unrated"]]) {
+    traces.push({type:"scatter", mode:"markers", name:label, x:[null], y:[null], marker:{symbol:"circle", color:ratingColors[key], size:8}, hoverinfo:"skip"});
+  }
+  const fit = fitRegression(points,x,y);
+  const fmt = v => Number(v.toPrecision(5)).toString();
+  const equation = fit ? `y = ${fmt(fit.slope)}x ${fit.intercept < 0 ? "−" : "+"} ${fmt(Math.abs(fit.intercept))}` : "—";
+  const r2 = fit && fit.r2 !== null ? fit.r2.toFixed(4) : "—";
+  if (fit) traces.push({type:"scatter",mode:"lines",name:"Best fit",x:[fit.lo,fit.hi],y:[fit.slope*fit.lo+fit.intercept,fit.slope*fit.hi+fit.intercept],line:{color:"#243746",width:2,dash:"dash"},hoverinfo:"skip"});
+  document.getElementById("regressionN").textContent = points.length.toLocaleString();
+  document.getElementById("regressionR2").textContent = r2;
+  document.getElementById("regressionEquation").textContent = equation;
+  document.getElementById("regressionNote").textContent = !points.length ? "No valid paired measurements for the current selection." : !fit ? "A linear fit requires at least two observations with distinct X values." : fit.r2 === null ? "R² is undefined because Y is constant." : "Ordinary least squares; each inspection has equal weight.";
+  Plotly.react(regressionChart,traces,{...baseChartLayout(`${axis(y)} vs ${axis(x)}`),height:480,xaxis:{title:axis(x),automargin:true},yaxis:{title:axis(y),automargin:true},showlegend:true,legend:{orientation:"h",y:-0.23,itemclick:false,itemdoubleclick:false},margin:{l:85,r:25,t:55,b:110},hovermode:"closest",annotations:fit?[{xref:"paper",yref:"paper",x:0,y:1.05,xanchor:"left",showarrow:false,text:`${equation} | R² = ${r2}`}]:[]},plotConfig());
+}
+updateRegression();
