@@ -3230,6 +3230,7 @@ document
 });
 
 /* Regression analysis: every valid paired inspection, no green-range filter. */
+const regressionMetricLabels = {...metricLabels, year: "Inspection Year"};
 const regressionExcludedYears = new Set();
 const regressionX = document.getElementById("regressionX");
 const regressionY = document.getElementById("regressionY");
@@ -3238,7 +3239,7 @@ regressionRating.addEventListener("change", updateRegression);
 const regressionChart = document.getElementById("regressionChart");
 const regressionYears = document.getElementById("regressionYears");
 for (const select of [regressionX, regressionY]) {
-  for (const [key, label] of Object.entries(metricLabels)) {
+  for (const [key, label] of Object.entries(regressionMetricLabels)) {
     select.add(new Option(label, key));
   }
   select.addEventListener("change", updateRegression);
@@ -3284,12 +3285,12 @@ function updateRegression() {
     label.append(box, String(year)); regressionYears.append(label);
   }
   const rating = regressionRating.value;
-  const points = filteredRecords.filter(r =>
+  const points = filteredRecords.map(r => ({...r, year: r.date.getFullYear()})).filter(r =>
     !regressionExcludedYears.has(r.date.getFullYear()) &&
     Number.isFinite(r[x]) && Number.isFinite(r[y]) &&
     (rating === "all" || String(r.testRating ?? "").trim().toLowerCase() === rating)
   );
-  const axis = key => metricLabels[key] + (metricUnits[key] && !metricLabels[key].includes(`(${metricUnits[key]})`) ? ` (${metricUnits[key]})` : "");
+  const axis = key => regressionMetricLabels[key] + (metricUnits[key] && !regressionMetricLabels[key].includes(`(${metricUnits[key]})`) ? ` (${metricUnits[key]})` : "");
   const traces = years.filter(yr => !regressionExcludedYears.has(yr)).map(yr => {
     const rows = points.filter(r => r.date.getFullYear() === yr), i = allYears.indexOf(yr);
     return {type:"scatter", mode:"markers", name:String(yr), x:rows.map(r=>r[x]), y:rows.map(r=>r[y]),
@@ -3314,6 +3315,6 @@ function updateRegression() {
   document.getElementById("regressionR2").textContent = r2;
   document.getElementById("regressionEquation").textContent = equation;
   document.getElementById("regressionNote").textContent = !points.length ? "No valid paired measurements for the current selection." : !fit ? "A linear fit requires at least two observations with distinct X values." : fit.r2 === null ? "R² is undefined because Y is constant." : "Ordinary least squares; each inspection has equal weight.";
-  Plotly.react(regressionChart,traces,{...baseChartLayout(`${axis(y)} vs ${axis(x)}`),height:480,xaxis:{title:axis(x),automargin:true},yaxis:{title:axis(y),automargin:true},showlegend:true,legend:{orientation:"h",y:-0.23,itemclick:false,itemdoubleclick:false},margin:{l:85,r:25,t:55,b:110},hovermode:"closest",annotations:fit?[{xref:"paper",yref:"paper",x:0,y:1.05,xanchor:"left",showarrow:false,text:`${equation} | R² = ${r2}`}]:[]},plotConfig());
+  Plotly.react(regressionChart,traces,{...baseChartLayout(`${axis(y)} vs ${axis(x)}`),height:480,xaxis:{title:axis(x),automargin:true,...(x === "year" ? {tickformat:"d",dtick:1} : {})},yaxis:{title:axis(y),automargin:true,...(y === "year" ? {tickformat:"d",dtick:1} : {})},showlegend:true,legend:{orientation:"h",y:-0.23,itemclick:false,itemdoubleclick:false},margin:{l:85,r:25,t:55,b:110},hovermode:"closest",annotations:fit?[{xref:"paper",yref:"paper",x:0,y:1.05,xanchor:"left",showarrow:false,text:`${equation} | R² = ${r2}`}]:[]},plotConfig());
 }
 updateRegression();
