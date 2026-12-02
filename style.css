@@ -1235,3 +1235,39 @@ th.sort-desc::after {
   }
 }
 
+/* Inspection details table sizing */
+#inspectionTable {
+    width: 100%;
+    table-layout: fixed;
+    min-width: 0;
+}
+
+#inspectionTable th,
+#inspectionTable td {
+    padding: 10px 8px;
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: middle;
+}
+
+#inspectionTable th {
+    line-height: 1.4;
+}
+#inspectionTable th:nth-child(1)  { width: 12%; }
+#inspectionTable th:nth-child(2)  { width: 8%; }
+#inspectionTable th:nth-child(3)  { width: 10%; }
+#inspectionTable th:nth-child(4)  { width: 12%; }
+#inspectionTable th:nth-child(5)  { width: 12%; }
+#inspectionTable th:nth-child(6)  { width: 8%; }
+#inspectionTable th:nth-child(7)  { width: 10%; }
+#inspectionTable th:nth-child(8)  { width: 10%; }
+#inspectionTable th:nth-child(9)  { width: 10%; }
+#inspectionTable th:nth-child(10) { width: 8%; }
+
+#inspectionTable .table-hood-button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
