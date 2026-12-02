@@ -258,10 +258,10 @@ File handling
 --------------------------------------------------------- */
 
 fileInput.addEventListener("change", event => {
-  const file = event.target.files[0];
-  
-  if (file) {
-    processFile(file);
+  const files = Array.from(event.target.files);
+
+  if (files.length) {
+    processFiles(files);
   }
 });
 
@@ -280,84 +280,109 @@ dropZone.addEventListener("dragleave", () => {
 dropZone.addEventListener("drop", event => {
   event.preventDefault();
   dropZone.classList.remove("dragging");
-  
-  const file = event.dataTransfer.files[0];
-  
-  if (file) {
-    processFile(file);
+
+  const files = Array.from(event.dataTransfer.files);
+
+  if (files.length) {
+    processFiles(files);
   }
 });
 
 
-async function processFile(file) {
+async function processFiles(files) {
   clearError();
-  
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    
-    const workbook = XLSX.read(arrayBuffer, {
-      type: "array",
-      cellDates: true
-    });
-    
-    if (!workbook.SheetNames.length) {
-      throw new Error("The workbook contains no worksheets.");
-    }
-    
-    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-    
-    const rows = XLSX.utils.sheet_to_json(worksheet, {
-      defval: null,
-      raw: true
-    });
-    
-    const formattedRows = XLSX.utils.sheet_to_json(worksheet, {
-      defval: null,
-      raw: false
-    });
-    
-    // Preserve identifiers as displayed in Excel.
-    rows.forEach((row, index) => {
-      ["Building", "Lab", "Hood"].forEach(column => {
-        if (formattedRows[index]?.[column] != null) {
-          row[column] = String(formattedRows[index][column]).trim();
-        }
+
+  const combinedRecords = [];
+  const loadedFiles = [];
+  const failedFiles = [];
+
+  for (const file of files) {
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+
+      const workbook = XLSX.read(arrayBuffer, {
+        type: "array",
+        cellDates: true
       });
-    });
-    
-    if (!rows.length) {
-      throw new Error("The selected file contains no data rows.");
-    }
-    
-    validateColumns(rows);
-    
-    const parsed = parseRows(rows);
-    
-    if (!parsed.length) {
-      throw new Error(
-        "No valid inspection records were found. Check the Date and ACH columns."
+
+      if (!workbook.SheetNames.length) {
+        throw new Error("The workbook contains no worksheets.");
+      }
+
+      const worksheet =
+        workbook.Sheets[workbook.SheetNames[0]];
+
+      const rows = XLSX.utils.sheet_to_json(worksheet, {
+        defval: null,
+        raw: true
+      });
+
+      if (!rows.length) {
+        throw new Error("The file contains no data rows.");
+      }
+
+      validateColumns(rows);
+
+      const parsed = parseRows(rows);
+
+      if (!parsed.length) {
+        throw new Error("No valid inspection records found.");
+      }
+
+      parsed.forEach(record => {
+        combinedRecords.push({
+          ...record,
+          sourceFile: file.name,
+          rowNumber: combinedRecords.length + 2
+        });
+      });
+
+      loadedFiles.push(file.name);
+
+    } catch (error) {
+      console.error(file.name, error);
+
+      failedFiles.push(
+        `${file.name}: ${error.message}`
       );
     }
-    
-    allRecords = parsed;
-    
-    initializeFilters();
-    setGreenBoxDefaults()
-    applyFilters();
-    
-    fileStatus.textContent = file.name;
-    recordInfo.textContent =
+  }
+
+  if (!combinedRecords.length) {
+    showError(
+      failedFiles.join(" | ") ||
+      "No valid inspection records were found."
+    );
+    return;
+  }
+
+  allRecords = combinedRecords;
+
+  initializeFilters();
+  setGreenBoxDefaults();
+  applyFilters();
+
+  fileStatus.textContent =
+    loadedFiles.length === 1
+      ? loadedFiles[0]
+      : `${loadedFiles.length} files loaded`;
+
+  fileStatus.title = loadedFiles.join("\n");
+
+  recordInfo.textContent =
     `${allRecords.length.toLocaleString()} inspection records loaded`;
-    
-    clearBtn.disabled = false;
-    exportBtn.disabled = false;
-    resetFiltersBtn.disabled = false;
-    
-    enableControls(true);
-    
-  } catch (error) {
-    console.error(error);
-    showError(error.message || "Unable to read the file.");
+
+  clearBtn.disabled = false;
+  exportBtn.disabled = false;
+  resetFiltersBtn.disabled = false;
+
+  enableControls(true);
+
+  if (failedFiles.length) {
+    showError(
+      "Some files could not be loaded: " +
+      failedFiles.join(" | ")
+    );
   }
 }
 
