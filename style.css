@@ -1296,3 +1296,20 @@ th.sort-desc::after {
 #regressionPanel .analysis-kpis { grid-template-columns: 1fr 1fr 2fr; }
 #regressionChart { min-height:480px; }
 @media(max-width:600px) { .regression-controls, #regressionPanel .analysis-kpis { grid-template-columns:1fr; } }
+/* Independent worst-performance selectors */
+.worst-grid .section-heading { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.worst-grid .section-heading > div { flex: 1 1 200px; }
+.worst-selector { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; max-width: 100%; }
+.worst-selector select { border: 1px solid var(--border); border-radius: var(--control-radius); padding: 7px; background: white; color: var(--text); max-width: 100%; }
+
+/* Compact panel exports */
+.panel-export-heading, .panel-export-actions { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.panel-export-heading { margin-bottom:14px; }
+.yearly-pass-summary .panel-export-heading h3 { margin:0; }
+.panel-export { font-size:11px; padding:5px 9px; white-space:nowrap; }
+
+.inspection-export-menu { position:relative; }
+#inspectionExportOptions { position:absolute; right:0; top:calc(100% + 5px); z-index:20; min-width:145px; background:white; border:1px solid var(--border); border-radius:var(--control-radius); box-shadow:0 4px 12px #0002; padding:4px; }
+#inspectionExportOptions[hidden] { display:none; }
+#inspectionExportOptions button { display:block; width:100%; text-align:left; border:0; background:white; color:var(--text); padding:8px; font-size:12px; white-space:nowrap; }
+#inspectionExportOptions button:hover { background:var(--accent-bg); }
