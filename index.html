@@ -50,6 +50,7 @@
                 <button class="button button-primary" disabled="" id="exportBtn">
                     ↓ Export filtered CSV
                 </button>
+
             </div>
         </section>
         <div class="upload-feedback">
@@ -141,13 +142,10 @@
                 <article class="panel">
                     <div class="section-heading">
                         <div>
-                            <h2>
-                                Worst face velocities
-                            </h2>
-                            <p class="muted">
-                                Below range (lowest first), above range (highest first), then within range · scroll to see all hoods
-                            </p>
-                        </div>
+                            <h2 id="worstVelocityTitle">Worst face velocities</h2>
+<p class="muted" id="worstVelocityNote">Latest valid measurement per hood</p>
+</div>
+<label class="worst-selector">Measurement<select id="worstVelocityMetric"><option value="ach">Sash Closed Flow (ACH)</option><option value="cov">VAV Stability (COV %)</option><option value="faceVelocity" selected>Face Velocity</option><option value="roomPressure">Room Pressure Differential</option><option value="crossDraft">Cross Draft Max</option><option value="monitorVariance">Monitor Variance</option></select></label>
                     </div>
                     <div class="worst-list" id="worstVelocity">
                         Upload data to view results.
@@ -156,13 +154,10 @@
                 <article class="panel">
                     <div class="section-heading">
                         <div>
-                            <h2>
-                                Lowest VAV stability
-                            </h2>
-                            <p class="muted">
-                                Highest Variance from the latest valid test · scroll to see all hoods
-                            </p>
-                        </div>
+                            <h2 id="worstCOVTitle">Lowest VAV stability</h2>
+<p class="muted" id="worstCOVNote">Latest valid measurement per hood</p>
+</div>
+<label class="worst-selector">Measurement<select id="worstCOVMetric"><option value="ach">Sash Closed Flow (ACH)</option><option value="cov" selected>VAV Stability (COV %)</option><option value="faceVelocity">Face Velocity</option><option value="roomPressure">Room Pressure Differential</option><option value="crossDraft">Cross Draft Max</option><option value="monitorVariance">Monitor Variance</option></select></label>
                     </div>
                     <div class="worst-list" id="worstCOV">
                         Upload data to view results.
@@ -214,9 +209,10 @@
                 </p>
             </section>
             <div class="yearly-pass-summary" id="yearlyPassSummary">
-                <h3>
-                    Yearly Fume Hood Passing-Range Summary
-                </h3>
+                <div class="panel-export-heading">
+                    <h3>Yearly Fume Hood Passing-Range Summary</h3>
+                    <button type="button" class="button button-secondary panel-export" disabled id="exportYearlyBtn" title="Export all buildings and metrics">↓ Export yearly CSV</button>
+                </div>
                 <div id="yearlyPassContent">
                     Select a building to view yearly results.
                 </div>
@@ -295,8 +291,16 @@
                             Latest record within the selected date window. Select a hood to inspect its history.
                         </p>
                     </div>
-                    <span class="muted" id="tableCount">
-                    </span>
+                    <div class="panel-export-actions">
+                        <span class="muted" id="tableCount"></span>
+                        <div class="inspection-export-menu">
+                            <button type="button" class="button button-secondary panel-export" disabled id="exportInspectionBtn" aria-expanded="false" aria-controls="inspectionExportOptions">↓ Export ▾</button>
+                            <div id="inspectionExportOptions" hidden>
+                                <button type="button" id="exportInspectionPdf">Export as PDF</button>
+                                <button type="button" id="exportInspectionExcel">Export as Excel</button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <div class="table-scroll">
                     <table id="inspectionTable">
