@@ -291,6 +291,7 @@ dropZone.addEventListener("drop", event => {
 
 async function processFiles(files) {
   clearError();
+  if (typeof XLSX === "undefined") { showError("Spreadsheet library failed to load. Check your internet connection and reload the page."); return; }
 
   const combinedRecords = [];
   const loadedFiles = [];
@@ -361,7 +362,12 @@ async function processFiles(files) {
 
   initializeFilters();
   setGreenBoxDefaults();
-  applyFilters();
+  try {
+    applyFilters();
+  } catch (error) {
+    console.error(error);
+    showError("Data loaded, but dashboard refresh failed: " + error.message);
+  }
 
   fileStatus.textContent =
     loadedFiles.length === 1
@@ -375,6 +381,7 @@ async function processFiles(files) {
 
   clearBtn.disabled = false;
   exportBtn.disabled = false;
+  document.getElementById("exportYearlyBtn").disabled = false;
   resetFiltersBtn.disabled = false;
 
   enableControls(true);
@@ -1338,6 +1345,7 @@ function updateBuildingComparison() {
     
     function updateTable() {
       
+      document.getElementById("exportInspectionBtn").disabled = !summary.length;
       tableCount.textContent =
       `${summary.length} hoods`;
       
@@ -1917,7 +1925,8 @@ function updateBuildingComparison() {
             below: 0,
             within: 0,
             above: 0,
-            total: 0
+            total: 0,
+            sum: 0
           });
         }
         
@@ -1927,6 +1936,7 @@ function updateBuildingComparison() {
         const status = metricStatus(metric, record);
         if (status === "unknown") return;
         stats.total++;
+        stats.sum += value;
         
         if (status === "below") {
           stats.below++;
@@ -1959,6 +1969,7 @@ function updateBuildingComparison() {
           <tr>
             <th>Year</th>
             <th>Hoods Tested</th>
+            <th>Average${metricUnits[metric] ? ` (${metricUnits[metric]})` : ""}</th>
             <th>Below Range</th>
             <th>Within Range</th>
             <th>Above Range</th>
@@ -1972,6 +1983,7 @@ function updateBuildingComparison() {
               <tr>
                 <td>${year}</td>
                 <td>${s.total}</td>
+                <td>${formatNumber(s.sum / s.total, metric === "roomPressure" ? 4 : 2)}</td>
                 <td class="below-range">
                   ${percentage(s.below, s.total)}
                   (${s.below})
@@ -2071,6 +2083,186 @@ function updateBuildingComparison() {
     yearComparison
   };
 }
+
+// Export yearly results for every building and measurement in the date window.
+function exportYearlySummary() {
+  const start = startDate.value ? new Date(`${startDate.value}T00:00:00`) : null;
+  const end = endDate.value ? new Date(`${endDate.value}T23:59:59.999`) : null;
+  const metrics = Object.keys(metricLabels);
+  const groups = new Map();
+  for (const record of allRecords) {
+    if ((start && record.date < start) || (end && record.date > end)) continue;
+    const year = record.date.getFullYear();
+    for (const metric of metrics) {
+      if (!Number.isFinite(record[metric])) continue;
+      const key = JSON.stringify([record.building, year, metric]);
+      if (!groups.has(key)) groups.set(key, new Map());
+      const hoods = groups.get(key);
+      const old = hoods.get(record.hoodKey);
+      if (!old || record.date > old.date ||
+          (+record.date === +old.date && record.rowNumber > old.rowNumber)) {
+        hoods.set(record.hoodKey, record);
+      }
+    }
+  }
+  const rows = [];
+  for (const [key, hoods] of groups) {
+    const [building, year, metric] = JSON.parse(key);
+    const counts = { below: 0, within: 0, above: 0, unknown: 0 };
+    let sum = 0, classifiedSum = 0;
+    for (const record of hoods.values()) {
+      const status = metricStatus(metric, record);
+      counts[status]++;
+      sum += record[metric];
+      if (status !== "unknown") classifiedSum += record[metric];
+    }
+    const n = hoods.size - counts.unknown;
+    const digits = metric === "roomPressure" ? 4 : 2;
+    const pct = count => n ? +(100 * count / n).toFixed(1) : "";
+    const range = greenBoxRanges[metric];
+    rows.push({
+      "Building": building, "Year": year, "Measurement": metricLabels[metric],
+      "Units": metricUnits[metric], "Hoods Tested": hoods.size,
+      "Average": +(sum / hoods.size).toFixed(digits),
+      "Hoods With Range Status": n,
+      "Average (Classified Hoods)": n ? +(classifiedSum / n).toFixed(digits) : "",
+      "Below Range Count": n ? counts.below : "", "Below Range (%)": pct(counts.below),
+      "Within Range Count": n ? counts.within : "", "Within Range (%)": pct(counts.within),
+      "Above Range Count": n ? counts.above : "", "Above Range (%)": pct(counts.above),
+      "Unclassified Count": counts.unknown,
+      "Green Range Min": metric === "crossDraft" ? "" : range.min ?? "",
+      "Green Range Max": range.max ?? "",
+      "Range Units": metric === "crossDraft" ? "% of same-test face velocity (strict upper limit)" : metricUnits[metric]
+    });
+  }
+  rows.sort((a,b) => naturalSort(a.Building,b.Building) || a.Year-b.Year || naturalSort(a.Measurement,b.Measurement));
+  if (!rows.length) return;
+  const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
+  const url = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8;"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `hoodwatch-yearly-summary-${dateKey(new Date())}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+document.getElementById("exportYearlyBtn").addEventListener("click", exportYearlySummary);
+
+// Load the styled Excel writer only when requested; inspection data stays local.
+let inspectionExcelLoader;
+function loadInspectionExcel() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  if (!inspectionExcelLoader) {
+    inspectionExcelLoader = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+      script.onload = () => window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error("Excel writer unavailable"));
+      script.onerror = () => { script.remove(); reject(new Error("Could not load Excel writer")); };
+      document.head.appendChild(script);
+    }).catch(error => { inspectionExcelLoader = null; throw error; });
+  }
+  return inspectionExcelLoader;
+}
+const exportInspectionBtn = document.getElementById("exportInspectionBtn");
+document.getElementById("exportInspectionExcel").addEventListener("click", async () => {
+  closeInspectionExport();
+  if (!summary.length || exportInspectionBtn.disabled) return;
+  const rows = sortSummary(summary);
+  const headers = [...document.querySelectorAll("#inspectionTable thead th")].map(th => th.textContent.trim());
+  exportInspectionBtn.disabled = true;
+  try {
+    const ExcelJS = await loadInspectionExcel();
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Inspection Details", {views:[{state:"frozen", ySplit:1}]});
+    sheet.addRow(headers);
+    const widths = [25,18,20,22,22,20,22,22,22,20];
+    widths.forEach((width,i) => { sheet.getColumn(i+1).width = width; });
+    const header = sheet.getRow(1);
+    header.height = 32;
+    header.eachCell(cell => {
+      cell.fill = {type:"pattern",pattern:"solid",fgColor:{argb:"FF0B3C5D"}};
+      cell.font = {name:"Calibri",bold:true,color:{argb:"FFFFFFFF"},size:11};
+      cell.alignment = {vertical:"middle",wrapText:true};
+    });
+    const number = v => Number.isFinite(v) ? v : null;
+    const excelDate = d => d instanceof Date && Number.isFinite(+d) ? new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())) : null;
+    for (const r of rows) {
+      const row = sheet.addRow([String(r.building),String(r.lab),String(r.hood),excelDate(r.firstTestDate),excelDate(r.lastTestDate),number(r.latestACH),number(r.latestFaceVelocity),number(r.latestCrossDraft),Number.isFinite(r.latestMonitorVariance)?r.latestMonitorVariance/100:null,number(r.latestRoomPressure)]);
+      row.height = 20;
+      for(let i=1;i<=10;i++) {
+        const cell = row.getCell(i);
+        cell.font = {name:"Calibri",size:11,color:{argb:i===3?"FF226B96":"FF243746"},bold:i===3};
+        cell.alignment = {vertical:"middle",horizontal:i<=3?"left":"right",wrapText:true};
+        cell.border = {bottom:{style:"thin",color:{argb:"FFD5DEE5"}}};
+        if(i>=4) cell.numFmt = ["mmm d, yyyy","mmm d, yyyy","0.0","0","0","0.0%","0.0000"][i-4];
+      }
+    }
+    sheet.autoFilter = {from:"A1",to:"J1"};
+    const buffer = await workbook.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `hoodwatch-inspection-details-${dateKey(new Date())}.xlsx`;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  } catch(error) {
+    console.error(error);
+    alert("Inspection export failed: " + error.message);
+  } finally { exportInspectionBtn.disabled = !summary.length; }
+});
+
+
+const inspectionExportOptions = document.getElementById("inspectionExportOptions");
+function closeInspectionExport() {
+  inspectionExportOptions.hidden = true;
+  exportInspectionBtn.setAttribute("aria-expanded", "false");
+}
+exportInspectionBtn.addEventListener("click", () => {
+  if (!summary.length) return;
+  inspectionExportOptions.hidden = !inspectionExportOptions.hidden;
+  exportInspectionBtn.setAttribute("aria-expanded", String(!inspectionExportOptions.hidden));
+});
+document.addEventListener("click", event => {
+  if (!event.target.closest(".inspection-export-menu")) closeInspectionExport();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !inspectionExportOptions.hidden) {
+    closeInspectionExport(); exportInspectionBtn.focus();
+  }
+});
+function loadInspectionPdfScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = () => { script.remove(); reject(new Error("Could not load PDF writer")); };
+    document.head.appendChild(script);
+  });
+}
+document.getElementById("exportInspectionPdf").addEventListener("click", async () => {
+  closeInspectionExport();
+  if (!summary.length || exportInspectionBtn.disabled) return;
+  const headers = [...document.querySelectorAll("#inspectionTable thead th")].map(th => th.textContent.trim());
+  const rows = [...document.querySelectorAll("#resultsBody tr")].map(tr => [...tr.cells].map(td => td.textContent.trim()));
+  exportInspectionBtn.disabled = true;
+  try {
+    if (!window.jspdf?.jsPDF) await loadInspectionPdfScript("https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js");
+    if (!window.jspdf.jsPDF.API.autoTable) await loadInspectionPdfScript("https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js");
+    const doc = new window.jspdf.jsPDF({orientation:"landscape", unit:"mm", format:"a4"});
+    doc.autoTable({head:[headers], body:rows, startY:24, margin:{top:24,right:10,bottom:15,left:10}, showHead:"everyPage", theme:"grid",
+      styles:{font:"helvetica",fontSize:8,cellPadding:2,overflow:"linebreak",textColor:[36,55,70],lineColor:[213,222,229],lineWidth:0.1},
+      headStyles:{fillColor:[11,60,93],textColor:255,fontStyle:"bold"},
+      columnStyles:{2:{fontStyle:"bold",textColor:[34,107,150]}}, rowPageBreak:"avoid",
+      didDrawPage:() => { doc.setFontSize(15); doc.setTextColor(11,60,93); doc.text("Inspection details",10,12); doc.setFontSize(9); doc.text(`${rows.length} hoods | ${dateKey(new Date())}`,10,18); }
+    });
+    const pages = doc.getNumberOfPages();
+    for(let i=1;i<=pages;i++){doc.setPage(i);doc.setFontSize(8);doc.setTextColor(89,107,121);doc.text(`Page ${i} of ${pages}`,287,202,{align:"right"});}
+    doc.save(`hoodwatch-inspection-details-${dateKey(new Date())}.pdf`);
+  } catch(error) { console.error(error); alert("PDF export failed: " + error.message); }
+  finally { exportInspectionBtn.disabled = !summary.length; }
+});
 
 // Export one summary row per hood.
 exportBtn.addEventListener("click", () => {
@@ -2339,7 +2531,9 @@ function clearData() {
   "Upload your inspection history to begin.";
   
   clearBtn.disabled = true;
+  document.getElementById("exportInspectionBtn").disabled = true;
   exportBtn.disabled = true;
+  document.getElementById("exportYearlyBtn").disabled = true;
   resetFiltersBtn.disabled = true;
   
   enableControls(false);
@@ -2412,6 +2606,7 @@ function enableControls(enabled) {
   heatmapMetric.disabled = !enabled;
   clearBtn.disabled = !enabled;
   exportBtn.disabled = !enabled;
+  document.getElementById("exportYearlyBtn").disabled = !enabled;
   resetFiltersBtn.disabled = !enabled;
 }
 
@@ -2589,59 +2784,51 @@ document.querySelectorAll(".dashboard-tab").forEach(button => {
     });
   }
   
+  // Independent worst-performance lists, using the shared green ranges.
   function updateWorstPerformers() {
-    const { min, max } = greenBoxRanges.faceVelocity;
-    const velocity = summary
-    .filter(row => Number.isFinite(row.latestFaceVelocity))
-    .map(row => ({
-      ...row,
-      velocityGroup: row.latestFaceVelocity < min ? 0 :
-      row.latestFaceVelocity > max ? 1 : 2
-    }))
-    .sort((a, b) => {
-      if (a.velocityGroup !== b.velocityGroup) return a.velocityGroup - b.velocityGroup;
-      const difference = a.velocityGroup === 1
-      ? b.latestFaceVelocity - a.latestFaceVelocity
-      : a.latestFaceVelocity - b.latestFaceVelocity;
-      return difference || naturalSort(a.hoodKey, b.hoodKey);
-    });
-    
-    // Use the latest inspection containing a valid COV for each hood.
-    const covByHood = new Map();
-    [...filteredRecords]
-    .sort((a, b) => a.date - b.date || a.rowNumber - b.rowNumber)
-    .forEach(row => {
-      if (Number.isFinite(row.cov)) covByHood.set(row.hoodKey, row);
-    });
-    const cov = [...covByHood.values()]
-    .sort((a, b) => b.cov - a.cov || naturalSort(a.hoodKey, b.hoodKey));
-    
-    function render(id, rows, field, digits, unit, colored = false) {
-      document.getElementById(id).innerHTML = rows.length ? rows.map(row => {
-        const groupClass = colored
-        ? ["velocity-low", "velocity-high", "velocity-good"][row.velocityGroup]
-        : "";
-        return `
-        <button type="button" class="worst-row ${groupClass}" data-hood="${escapeHTML(row.hoodKey)}">
-          <span>
-            <strong>${escapeHTML(row.hood)}</strong>
-            <small>${escapeHTML(row.building)} · ${escapeHTML(row.lab)} · ${formatDate(row.date || row.latestInspection)}</small>
-          </span>
-          <span class="worst-value">${formatNumber(row[field], digits)} ${unit}</span>
-        </button>`;
-      }).join("") : '<p class="muted">No matching measurements.</p>';
-      
-      document.querySelectorAll(`#${id} .worst-row`).forEach(button => {
-        button.addEventListener("click", () => {
-          selectHoodAndShowHistory(button.dataset.hood);
-        });
-      });
+    const titles = {ach: "Worst sash closed flow (ACH)", faceVelocity: "Worst face velocities", cov: "Lowest VAV stability", roomPressure: "Worst room pressure differential", crossDraft: "Worst cross draft max", monitorVariance: "Worst monitor variance"};
+    const records = [...filteredRecords].sort((a,b) => a.date - b.date || a.rowNumber - b.rowNumber);
+    for (const id of ["worstVelocity", "worstCOV"]) {
+      const container = document.getElementById(id);
+      if (!container) continue;
+      const metric = document.getElementById(id + "Metric")?.value || (id === "worstVelocity" ? "faceVelocity" : "cov");
+      const twoSided = metric === "ach" || metric === "faceVelocity";
+      const title = document.getElementById(id + "Title");
+      if (title) title.textContent = titles[metric];
+      const note = document.getElementById(id + "Note");
+      if (note) note.textContent = (twoSided ? "Below range (lowest first), above range (highest first), then within range" : "Highest values first within each status group") + " · latest valid test";
+      const latest = new Map();
+      for (const r of records) if (Number.isFinite(r[metric])) latest.set(r.hoodKey, r);
+      const rows = [...latest.values()].map(r => {
+        const limits = metricLimits(metric, r);
+        const value = r[metric];
+        let group = 3;
+        if (limits) {
+          if (twoSided && limits.min !== null && value < limits.min) group = 0;
+          else if (limits.max !== null && value > limits.max) group = twoSided ? 1 : 0;
+          else if (limits.min !== null && value < limits.min) group = 3;
+          else group = 2;
+        }
+        return {r, value, group, limits};
+      }).sort((a,b) => a.group - b.group || (twoSided && a.group !== 1 ? a.value - b.value : b.value - a.value) || naturalSort(a.r.hoodKey,b.r.hoodKey));
+      const digits = metric === "roomPressure" ? 4 : metric === "monitorVariance" ? 2 : 1;
+      container.innerHTML = rows.length ? rows.map(({r,value,group,limits}) => `
+        <button type="button" class="worst-row ${["velocity-low","velocity-high","velocity-good",""][group]}" data-hood="${escapeHTML(r.hoodKey)}">
+          <span><strong>${escapeHTML(r.hood)}</strong>
+          <small>${escapeHTML(r.building)} · ${escapeHTML(r.lab)} · ${formatDate(r.date)}</small>
+          <small>${["Outside range","Above range","Within range","Unclassified"][group]}${metric === "crossDraft" && limits ? ` · limit ${formatNumber(limits.max,1)} fpm` : ""}</small></span>
+          <span class="worst-value">${formatNumber(value,digits)} ${metricUnits[metric]}</span>
+        </button>`).join("") : '<p class="muted">No matching measurements.</p>';
+      container.querySelectorAll(".worst-row").forEach(button => button.addEventListener("click", () => {
+        analysisMetric.value = metric;
+        selectHoodAndShowHistory(button.dataset.hood);
+      }));
     }
-    
-    render("worstVelocity", velocity, "latestFaceVelocity", 1, "fpm", true);
-    render("worstCOV", cov, "cov", 1, "%");
   }
-  
+  for (const id of ["worstVelocity", "worstCOV"]) {
+    document.getElementById(id + "Metric")?.addEventListener("change", updateWorstPerformers);
+  }
+
   function getAnalysisRows() {
     const metric = analysisMetric.value;
     const grouped = new Map();
